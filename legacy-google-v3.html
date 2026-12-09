@@ -1460,7 +1460,8 @@ async function openPayment(invoiceId){
 
   const requesting=VIEW==='your';
   document.querySelector('#paymentOverlay h2').textContent=requesting?'Direct Request':'Receive Payment';
-  $('paymentInfo').textContent=`${currentInvoice.invoiceNo} · ${currentInvoice.customer} · ${currentInvoice.locationCode} · Outstanding ${money(currentInvoice.outstanding,currentInvoice.currency)}`;
+  const invoiceDateLabel=requesting?'':` · Invoice Date: ${formatReceivableInvoiceDate(currentInvoice.invoiceDate)}`;
+  $('paymentInfo').textContent=`${currentInvoice.invoiceNo}${invoiceDateLabel} · ${currentInvoice.customer} · ${currentInvoice.locationCode} · Outstanding ${money(currentInvoice.outstanding,currentInvoice.currency)}`;
 
   $('payDate').value=today();
   $('payAmount').value='';
