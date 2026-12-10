@@ -2,7 +2,7 @@ name: A/R embedded allocation checks
 on:
   push:
     branches: [embedded-bank-allocation-review, main]
-    paths: ['ar-multi-outlet-batch-bank-v1.js','tests/embedded-allocation.test.cjs','.github/workflows/embedded-allocation.yml']
+    paths: ['ar-multi-outlet-batch-bank-v1.js','ar-bank-assistant-v1.js','tests/bank-assistant-ledger.test.cjs','tests/embedded-allocation.test.cjs','.github/workflows/embedded-allocation.yml']
 permissions:
   contents: read
 jobs:
@@ -11,3 +11,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: node tests/embedded-allocation.test.cjs
+
+      - run: node tests/bank-assistant-ledger.test.cjs

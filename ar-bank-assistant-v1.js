@@ -1,4 +1,4 @@
-/* BIG BROTHER · A/R Bank Assistant V1. No money is posted until Admin approval. */
+/* BIG BROTHER · A/R Bank Assistant V2 — customer ledger. No money is posted until Admin approval. */
 (function(){
 'use strict';
 if(window.BBARBankAssistantV1)return;window.BBARBankAssistantV1=true;
@@ -11,8 +11,8 @@ const fmt=v=>{const m=norm(v).match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[3]+'-
 const minor=(amount,cur)=>Math.round(Math.max(0,Number(amount)||0)*scale(cur));
 const availableMinor=b=>Math.floor(Math.max(0,Number(b.equivalentRemaining)||0)*scale(b.invoiceCurrency)+0.000001);
 const key=b=>norm(b.transactionId)+'|'+norm(b.customerId);
-const state={balances:[],invoices:[],canSubmit:false,canApprove:false,active:'',search:'',selected:new Map(),busy:false};
-let overlay,contents,notification;
+const state={balances:[],invoices:[],canSubmit:false,canApprove:false,active:'',search:'',location:'',expanded:new Set(),selected:new Map(),busy:false};
+let overlay,contents,notification,locationFilter,searchInput;
 const current=()=>state.balances.find(x=>key(x)===state.active);
 function invoicesFor(b){
  return state.invoices.filter(i=>norm(i.customerId)===norm(b.customerId)&&
@@ -122,30 +122,78 @@ function detail(){
  box.append(el('p','bbba-muted','Received date stays linked to the bank receipt. A/R Payment Date = Admin approval date.'));
  area.append(box);validate();
 }
-function render(){
- if(!contents)return;contents.replaceChildren();
- contents.append(el('div','bbba-summary',state.balances.length+
-  ' available outlet balances · Never-used and partially-used receipts · Fully used hidden'));
- const receiptGrid=el('div','bbba-grid');
- const filtered=state.balances.filter(b=>[b.customer,b.customerId,b.transactionId,b.payer,b.bankName,b.locationCode]
-  .some(x=>norm(x).toLowerCase().includes(state.search.toLowerCase())));
- if(!filtered.length)receiptGrid.append(el('div','bbba-empty','No available registered balances match this view.'));
- for(const b of filtered){
-  const card=el('button','bbba-receipt'+(state.active===key(b)?' active':''));
-  card.type='button';
-  const h=el('div','bbba-receipt-heading');
-  h.append(el('strong','',b.customer+' · '+b.locationCode),
-   el('strong','',money(b.remainingAmount,b.currency)));
-  card.append(h);
-  card.append(el('div','bbba-muted','Received '+fmt(b.receivedDate)+' · '+b.transactionId+
-    ' · '+(norm(b.bankName)||'Bank unknown')));
-  card.append(el('div','bbba-muted',(Number(b.usedAmount)>0?'Partially used':'Never used')+
-    ' · A/R available '+money(b.equivalentRemaining,b.invoiceCurrency)));
-  card.onclick=()=>{state.active=key(b);state.selected=new Map(recommend(b).picks.map(x=>[norm(x.id),x.amount]));render()};
-  receiptGrid.append(card);
+const groupKey=b=>JSON.stringify([norm(b.customerId),norm(b.locationCode)]);
+function totals(rows){
+ const t={USD:0,KHR:0};
+ for(const b of rows){const c=norm(b.currency).toUpperCase();if(c in t)t[c]+=minor(b.remainingAmount,c)}
+ return {USD:t.USD/100,KHR:t.KHR};
+}
+function groupsFor(rows,location='',search=''){
+ const map=new Map(),q=norm(search).toLowerCase();
+ for(const b of rows){
+  if(!(Number(b.remainingAmount)>0)||location&&norm(b.locationCode)!==location)continue;
+  const id=groupKey(b);
+  if(!map.has(id))map.set(id,{id,name:norm(b.customer)||norm(b.customerId),customerId:norm(b.customerId),location:norm(b.locationCode),rows:[]});
+  map.get(id).rows.push(b);
  }
- contents.append(receiptGrid);
- const area=el('div');area.id='bbBADetail';contents.append(area);detail();
+ return [...map.values()].filter(g=>!q||g.rows.some(b=>[b.customer,b.customerId,b.transactionId,b.payer,b.bankName,b.locationCode].some(x=>norm(x).toLowerCase().includes(q))))
+ .map(g=>({...g,total:totals(g.rows),rows:g.rows.sort((a,b)=>(norm(a.receivedDate)||'9999-99-99').localeCompare(norm(b.receivedDate)||'9999-99-99')||norm(a.transactionId).localeCompare(norm(b.transactionId),undefined,{numeric:true}))}))
+ .sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'})||a.location.localeCompare(b.location)||a.customerId.localeCompare(b.customerId));
+}
+function clearActive(){state.active='';state.selected.clear()}
+function updateLocations(){
+ if(!locationFilter)return;
+ const locs=[...new Set(state.balances.map(b=>norm(b.locationCode)).filter(Boolean))].sort();
+ if(!locs.includes(state.location))state.location='';
+ locationFilter.replaceChildren();
+ for(const loc of ['',...locs]){const option=el('option','',loc||'All Locations');option.value=loc;locationFilter.append(option)}
+ locationFilter.value=state.location;
+}
+function cell(row,tag,label,klass=''){const c=el(tag,klass,label);row.append(c);return c}
+function headings(table,labels){
+ const head=el('thead'),row=el('tr');
+ for(const [label,klass] of labels)cell(row,'th',label,klass).scope='col';
+ head.append(row);table.append(head);
+}
+function render(){
+ if(!contents)return;
+ const scroll=contents.scrollTop;contents.replaceChildren();
+ const groups=groupsFor(state.balances,state.location,state.search),rows=groups.flatMap(g=>g.rows),sum=totals(rows);
+ if(state.active&&!rows.some(b=>key(b)===state.active))clearActive();
+ contents.append(el('div','bbba-summary',groups.length+' customers · '+rows.length+' available transactions · USD '+money(sum.USD,'USD')+' · KHR '+money(sum.KHR,'KHR')));
+ if(!groups.length){contents.append(el('div','bbba-empty','No available registered balances match this view.'));return}
+ const table=el('table','bbba-ledger'),body=el('tbody');
+ headings(table,[['#','bbba-no'],['Customer',''],['Location',''],['Transactions','bbba-num'],['USD Available','bbba-num'],['KHR Available','bbba-num']]);
+ groups.forEach((g,i)=>{
+  const expanded=state.expanded.has(g.id),row=el('tr','bbba-customer'+(expanded?' expanded':''));
+  cell(row,'td',i+1,'bbba-no');
+  const name=cell(row,'td',undefined,'bbba-name'),toggle=el('button','bbba-toggle',(expanded?'▾ ':'▸ ')+g.name);
+  toggle.type='button';toggle.setAttribute('aria-expanded',String(expanded));
+  function flip(){if(state.busy)return;if(expanded){state.expanded.delete(g.id);if(g.rows.some(b=>key(b)===state.active))clearActive()}else state.expanded.add(g.id);render()}
+  row.onclick=flip;toggle.onclick=e=>{e.stopPropagation();flip()};name.append(toggle,el('small','bbba-muted',g.customerId));
+  cell(row,'td',g.location||'—');cell(row,'td',g.rows.length,'bbba-num');cell(row,'td',money(g.total.USD,'USD'),'bbba-num');cell(row,'td',money(g.total.KHR,'KHR'),'bbba-num');body.append(row);
+  if(!expanded)return;
+  const er=el('tr','bbba-expanded'),ec=el('td');ec.colSpan=6;
+  const wrap=el('div','bbba-transactions-wrap'),tx=el('table','bbba-transactions'),tb=el('tbody');
+  headings(tx,[['#','bbba-no'],['Received date ↑',''],['Transaction ID / Bank',''],['Original','bbba-num'],['Used','bbba-num'],['Available','bbba-num'],['Status',''],['Action','']]);
+  g.rows.forEach((b,j)=>{
+   const active=state.active===key(b),line=el('tr',active?'active':'');
+   cell(line,'td',j+1,'bbba-no');cell(line,'td',fmt(b.receivedDate));
+   const ref=cell(line,'td');ref.append(el('strong','',b.transactionId),el('small','bbba-muted',norm(b.bankName)||'Bank unknown'));
+   if(norm(b.payer))ref.append(el('small','bbba-muted','Payer: '+norm(b.payer)));
+   cell(line,'td',money(b.originalAmount??(Number(b.remainingAmount)+Number(b.usedAmount||0)),b.currency),'bbba-num');
+   cell(line,'td',money(b.usedAmount,b.currency),'bbba-num');
+   const av=cell(line,'td',money(b.remainingAmount,b.currency),'bbba-num');
+   if(norm(b.invoiceCurrency)!==norm(b.currency))av.append(el('small','bbba-muted','A/R '+money(b.equivalentRemaining,b.invoiceCurrency)));
+   cell(line,'td',Number(b.usedAmount)>0?'Partially used':'Never used');
+   const action=cell(line,'td'),pick=el('button','bbba-secondary',active?'Hide details':'Select');pick.type='button';
+   pick.onclick=()=>{if(state.busy)return;if(active)clearActive();else{state.active=key(b);state.selected=new Map(recommend(b).picks.map(x=>[norm(x.id),x.amount]))}render();if(state.active)$('bbBADetail')?.scrollIntoView({block:'nearest'})};
+   action.append(pick);tb.append(line);
+   if(active){const dr=el('tr'),dc=el('td'),area=el('div');dc.colSpan=8;area.id='bbBADetail';dc.append(area);dr.append(dc);tb.append(dr)}
+  });
+  tx.append(tb);wrap.append(tx);ec.append(wrap);er.append(ec);body.append(er);
+ });
+ table.append(body);contents.append(table);detail();contents.scrollTop=scroll;
 }
 async function load(){
  if(state.busy)return;state.busy=true;
@@ -156,13 +204,11 @@ async function load(){
   state.balances=Array.isArray(data.balances)?data.balances:[];
   state.invoices=Array.isArray(data.invoices)?data.invoices:[];
   state.canSubmit=!!data.canSubmit;state.canApprove=!!data.canApprove;
-  if(!state.balances.some(b=>key(b)===state.active)){state.active='';state.selected.clear()}
-  if(!state.active&&state.balances.length){
-   const b=state.balances[0];state.active=key(b);
-   state.selected=new Map(recommend(b).picks.map(x=>[norm(x.id),x.amount]));
-  }
-  if(notification)notification.textContent='Live ledger · '+state.balances.length+
-    ' available customer balances · '+state.invoices.length+' outstanding invoice rows';
+  state.balances=state.balances.filter(b=>Number(b.remainingAmount)>0);
+  if(!state.balances.some(b=>key(b)===state.active))clearActive();
+  const valid=new Set(state.balances.map(groupKey));state.expanded=new Set([...state.expanded].filter(id=>valid.has(id)));
+  updateLocations();
+  if(notification)notification.textContent='Live ledger · '+valid.size+' customers · '+state.balances.length+' available transactions · '+state.invoices.length+' outstanding invoice rows';
   render();
  }catch(e){
   if(notification)notification.textContent='Bank Assistant error: '+(e.message||e)+
@@ -194,7 +240,7 @@ async function submit(b,note,btn){
  }catch(e){alert('Could not submit recommendation: '+(e.message||e))}
  finally{state.busy=false;btn.disabled=false;btn.textContent='Submit to Pending Payment Review'}
 }
-function open(){if(!overlay)return;overlay.hidden=false;document.body.classList.add('bbba-open');void load()}
+function open(){if(!overlay||state.busy)return;state.expanded.clear();clearActive();state.search='';state.location='';state.balances=[];state.invoices=[];state.canSubmit=false;if(searchInput)searchInput.value='';updateLocations();overlay.hidden=false;document.body.classList.add('bbba-open');render();void load()}
 function close(){if(overlay)overlay.hidden=true;document.body.classList.remove('bbba-open')}
 function install(){
  if(!window.BBARAdapter?.rpc)return;
@@ -202,20 +248,19 @@ function install(){
  const style=el('style');
  style.textContent='body.bbba-open{overflow:hidden}.bbba-overlay[hidden]{display:none!important}'+
  '.bbba-overlay{position:fixed;inset:0;z-index:2147482000;background:#10253fb8;padding:10px;display:flex;justify-content:center;align-items:center}'+
- '.bbba-modal{background:#fff;color:#233b52;width:min(1100px,100%);height:min(90vh,850px);border-radius:14px;display:flex;flex-direction:column;overflow:hidden;font-family:inherit}'+
+ '.bbba-modal{background:#fff;color:#233b52;width:min(1700px,100%);height:calc(100vh - 20px);border-radius:14px;display:flex;flex-direction:column;overflow:hidden;font-family:inherit}'+
  '.bbba-head{display:flex;align-items:center;flex-wrap:wrap;gap:9px;background:#edf6fd;border-bottom:1px solid #d3e3f0;padding:12px}'+
  '.bbba-head h2{font-size:18px;margin:0;flex:1}.bbba-head button,.bbba-secondary{background:#fff;color:#185991;border:1px solid #abc6df;border-radius:8px;padding:8px;cursor:pointer;font-weight:700}'+
  '.bbba-search{padding:8px;border:1px solid #bcd0e2;border-radius:8px;flex:1;max-width:260px;min-width:140px}.bbba-status{padding:9px 12px;color:#607890;font-size:12px}'+
  '.bbba-scroll{overflow:auto;flex:1;padding:12px}.bbba-summary{background:#eef7fe;padding:9px;font-size:12px;font-weight:700;border-radius:8px;margin:8px 0}'+
- '.bbba-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:7px}.bbba-receipt{background:#fff;border:1px solid #d3e2f0;border-radius:9px;text-align:left;padding:10px;color:#233b52;cursor:pointer}'+
- '.bbba-receipt.active{border:2px solid #2876b9;background:#eef8ff}.bbba-receipt-heading{display:flex;justify-content:space-between;gap:9px;font-size:13px}'+
+ '.bbba-location{padding:8px;border:1px solid #bcd0e2;border-radius:8px;background:white;color:#233b52}.bbba-ledger,.bbba-transactions{width:100%;border-collapse:separate;border-spacing:0;font-size:13px;color:#233b52}.bbba-ledger>thead>tr>th{position:sticky;top:0;z-index:2;background:#e6f1fb;white-space:nowrap}.bbba-ledger th,.bbba-ledger td{padding:10px 9px;border-bottom:1px solid #dce7f0;text-align:left;vertical-align:middle}.bbba-ledger .bbba-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.bbba-ledger .bbba-no{width:36px;text-align:center;color:#62798e}.bbba-customer{cursor:pointer;background:#fff}.bbba-customer:hover,.bbba-customer.expanded{background:#eef7fe}.bbba-toggle{border:0;background:none;color:#185991;font-weight:800;font-size:13px;text-align:left;cursor:pointer;padding:0}.bbba-name{min-width:155px}.bbba-expanded>td{padding:8px 12px 12px!important;background:#f5f9fd}.bbba-transactions-wrap{overflow-x:auto}.bbba-transactions{background:white;min-width:760px}.bbba-transactions th{background:#eaf2f8;font-size:11px}.bbba-transactions td{font-size:12px}.bbba-transactions tr.active{background:#e5f3ff}.bbba-transactions .bbba-detail{margin:2px 0;background:#fff}.bbba-transactions .bbba-secondary{white-space:nowrap}'+
  '.bbba-muted{font-size:11px;color:#5f7489;line-height:1.55;display:block;overflow-wrap:anywhere}.bbba-detail{border:1px solid #d8e4ed;padding:12px;border-radius:9px;margin:14px 0}'+
  '.bbba-detail h3{margin:0;font-size:16px}.bbba-buttons{display:flex;gap:7px;margin:10px 0}.bbba-invoices{max-height:275px;overflow:auto;border:1px solid #dce7f0;border-radius:8px}'+
  '.bbba-invoice{display:flex;gap:12px;align-items:center;border-bottom:1px solid #edf1f6;padding:8px}.bbba-invoice-label{display:flex;align-items:center;gap:9px;flex:1}'+
  '.bbba-invoice-label small{display:block}.bbba-amount{width:100px;max-width:35%;border:1px solid #c1d2e1;border-radius:7px;padding:7px}.bbba-primary{background:#1b6cad;color:#fff;border:0;border-radius:8px;padding:11px;font-weight:800;cursor:pointer}'+
  '.bbba-primary:disabled{opacity:.5}.bbba-error{color:#b34426;font-size:12px}.bbba-note{width:100%;box-sizing:border-box;border:1px solid #d0dfec;border-radius:8px;padding:9px;margin:9px 0}'+
  '#bbARBankAssistantBtn{background:#185c96;color:#fff;border:1px solid #185c96}.bbba-empty{padding:15px;color:#62798e;font-size:12px}'+
- '@media(max-width:640px){.bbba-overlay{padding:0}.bbba-modal{height:100dvh;max-height:100dvh;border-radius:0}.bbba-grid{grid-template-columns:1fr}}';
+ '@media(max-width:640px){.bbba-overlay{padding:0}.bbba-modal{height:100dvh;max-height:100dvh;border-radius:0}.bbba-ledger{min-width:590px}.bbba-search{max-width:none}.bbba-head h2{flex-basis:100%}}';
  document.head.append(style);
  const button=el('button','btn','🏦 Bank Assistant');button.id='bbARBankAssistantBtn';
  button.type='button';button.onclick=open;
@@ -224,8 +269,8 @@ function install(){
  const modal=el('div','bbba-modal'),header=el('div','bbba-head');
  header.append(el('h2','', '🏦 Bank Assistant'));
  const refresh=el('button','','↻ Refresh');refresh.onclick=()=>void load();header.append(refresh);
- const search=el('input','bbba-search');search.placeholder='Search customer, payer, transaction';
- search.oninput=()=>{state.search=search.value;render()};header.append(search);
+ locationFilter=el('select','bbba-location');locationFilter.setAttribute('aria-label','Filter location');updateLocations();locationFilter.onchange=()=>{if(state.busy){locationFilter.value=state.location;return}state.location=locationFilter.value;render()};header.append(locationFilter);
+ const search=el('input','bbba-search');searchInput=search;search.placeholder='Search customer, payer, transaction';search.setAttribute('aria-label','Search customer or transaction');search.oninput=()=>{if(state.busy){search.value=state.search;return}state.search=search.value;render()};header.append(search);
  const dismiss=el('button','','✕ Close');dismiss.onclick=close;header.append(dismiss);
  notification=el('div','bbba-status','Ready to load current balances');
  contents=el('div','bbba-scroll');
