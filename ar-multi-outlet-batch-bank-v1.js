@@ -68,7 +68,7 @@ async function liveBalance(customerId,force=false){
 // The payment overlay and all its fields remain mounted underneath.
 function openAllocation(transaction){
  if(document.getElementById('bbOutletBankOverlay'))return;
- const url=new URL('../big-brother-admin-work/bank-history.html',location.href);
+ const url=new URL('/big-brother-admin-work/bank-history.html',location.origin);
  if(url.origin!==location.origin)throw Error('Bank History must use the application origin');
  if(transaction)url.searchParams.set('transaction',transaction);
  const host=document.createElement('div');host.id='bbOutletBankOverlay';
@@ -94,7 +94,7 @@ function openAllocation(transaction){
  window.addEventListener('message',message);
  close.onclick=finish;
  header.append(title,close);dialog.append(header,frame);host.append(dialog);document.body.append(host);
- frame.src=url.href;close.focus();
+ close.focus();
  // For same-origin Bank History, listen to its existing successful RPC event
  // without creating or duplicating any allocation endpoint.
  frame.addEventListener('load',()=>{
@@ -102,6 +102,7 @@ function openAllocation(transaction){
    if(!transaction||String(event.detail?.transactionId)===String(transaction))finish();
   })}catch(e){console.warn('Bank History frame unavailable:',e)}
  });
+ frame.src=url.href;
 }
 function bankLink(transaction,label){
  const a=document.createElement('button');a.type='button';a.textContent=label;

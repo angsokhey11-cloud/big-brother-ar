@@ -1,0 +1,13 @@
+name: A/R embedded allocation checks
+on:
+  push:
+    branches: [embedded-bank-allocation-review, main]
+    paths: ['ar-multi-outlet-batch-bank-v1.js','tests/embedded-allocation.test.cjs','.github/workflows/embedded-allocation.yml']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tests/embedded-allocation.test.cjs
