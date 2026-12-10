@@ -64,12 +64,49 @@ async function liveBalance(customerId,force=false){
  cached.set(customerId,{when:Date.now(),rows:items});
  return items;
 }
+// Keep the existing Bank History approval UI in the same application origin.
+// The payment overlay and all its fields remain mounted underneath.
+function openAllocation(transaction){
+ if(document.getElementById('bbOutletBankOverlay'))return;
+ const url=new URL('../big-brother-admin-work/bank-history.html',location.href);
+ if(url.origin!==location.origin)throw Error('Bank History must use the application origin');
+ if(transaction)url.searchParams.set('transaction',transaction);
+ const host=document.createElement('div');host.id='bbOutletBankOverlay';
+ host.style.cssText='position:fixed;inset:0;z-index:2147483000;background:#0f172a99;display:flex;align-items:center;justify-content:center;padding:10px;box-sizing:border-box';
+ const dialog=document.createElement('section');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Bank History allocation');
+ dialog.style.cssText='width:min(1200px,100%);height:min(94vh,100%);display:flex;flex-direction:column;background:white;border-radius:12px;overflow:hidden';
+ const header=document.createElement('div');header.style.cssText='display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:#edf4fc;color:#183e69;font-weight:800';
+ const title=document.createElement('span');title.textContent='Bank History · Allocate Outlets';
+ const close=document.createElement('button');close.type='button';close.textContent='Close & Refresh';close.style.cssText='padding:8px 12px;cursor:pointer';
+ const frame=document.createElement('iframe');frame.title='Existing Bank History allocation';frame.style.cssText='flex:1;width:100%;min-height:0;border:0';
+ let closed=false;
+ function finish(){
+  if(closed)return;
+  closed=true;window.removeEventListener('message',message);
+  host.remove();cached.clear();
+  if(modalOpen())void render(true);
+ }
+ function message(event){
+  if(event.origin!==location.origin||event.source!==frame.contentWindow||event.data?.type!=='bb:bank-outlets-approved')return;
+  if(transaction&&String(event.data.transactionId)!==String(transaction))return;
+  finish();
+ }
+ window.addEventListener('message',message);
+ close.onclick=finish;
+ header.append(title,close);dialog.append(header,frame);host.append(dialog);document.body.append(host);
+ frame.src=url.href;close.focus();
+ // For same-origin Bank History, listen to its existing successful RPC event
+ // without creating or duplicating any allocation endpoint.
+ frame.addEventListener('load',()=>{
+  try{frame.contentWindow.addEventListener('bb:bank-outlets-updated',event=>{
+   if(!transaction||String(event.detail?.transactionId)===String(transaction))finish();
+  })}catch(e){console.warn('Bank History frame unavailable:',e)}
+ });
+}
 function bankLink(transaction,label){
- const a=document.createElement('a');
- a.href='https://angsokhey11-cloud.github.io/big-brother-admin-work/bank-history.html'+
-   (transaction?'?transaction='+encodeURIComponent(transaction):'');
- a.target='_blank';a.rel='noopener noreferrer';a.textContent=label;
- a.style.cssText='display:inline-block;margin:6px 6px 4px 0;padding:8px 10px;border:1px solid #b9d1e9;border-radius:8px;background:#f0f7ff;color:#18518c;text-decoration:none;font-size:12px;font-weight:800';
+ const a=document.createElement('button');a.type='button';a.textContent=label;
+ a.onclick=()=>openAllocation(transaction);
+ a.style.cssText='display:inline-block;margin:6px 6px 4px 0;padding:8px 10px;border:1px solid #b9d1e9;border-radius:8px;background:#f0f7ff;color:#18518c;font-size:12px;font-weight:800;cursor:pointer';
  return a;
 }
 function note(target,text,warning=false){
@@ -158,7 +195,7 @@ async function render(force=false){
    line.append(metaLine);target.append(line);
   }
  }else{
-  note(target,'Registered money is available for one or more outlets, but no single receipt has enough approved balance for ALL selected outlets. Allocate the bank receipt in Bank History first, then click Refresh All Outlet Balances.',true);
+  note(target,'Registered money is available for one or more outlets, but no single receipt has enough approved balance for ALL selected outlets. Allocate the bank receipt in Bank History. Balances refresh when you return.',true);
   const entries=[...rowsByTransaction.entries()].map(([tx,perCustomer])=>({
    tx,perCustomer,maximum:Math.max(...[...perCustomer.values()].map(x=>Number(x.remaining_amount)||0))
   })).sort((a,b)=>b.maximum-a.maximum);
