@@ -186,6 +186,10 @@ function showWallet(){
  if(!bank)return;
  let panel=document.getElementById('bbWalletAR');
  if(!panel){panel=document.createElement('div');panel.id='bbWalletAR';bank.append(panel);}
+ if(selectedSingle){
+  const tx=document.getElementById('transactionId');
+  if(tx&&String(tx.value).trim()===selectedSingle.transactionId)tx.value='';
+ }
  selectedSingle=null;
  const item=typeof currentInvoice!=='undefined'?currentInvoice:null;
  if(!item||document.getElementById('payMethod')?.value!=='Bank'){panel.textContent='';return;}
