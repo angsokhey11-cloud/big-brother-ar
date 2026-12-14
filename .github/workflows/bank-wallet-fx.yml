@@ -1,7 +1,7 @@
 name: A/R cross-currency wallet checks
 on:
   push:
-    paths: ['ar-bank-wallet-picker-v1.js','receivable-payment-ui-v1.js','tests/bank-wallet-fx.test.cjs','.github/workflows/bank-wallet-fx.yml']
+    paths: ['ar-bank-wallet-picker-v1.js','receivable-payment-ui-v1.js','tests/bank-wallet-fx.test.cjs','tests/bank-wallet-rounding-preview.test.cjs','.github/workflows/bank-wallet-fx.yml']
 permissions:
   contents: read
 jobs:
@@ -10,3 +10,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: node tests/bank-wallet-fx.test.cjs
+
+      - run: node tests/bank-wallet-rounding-preview.test.cjs

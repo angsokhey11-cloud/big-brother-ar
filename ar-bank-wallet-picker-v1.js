@@ -139,7 +139,7 @@ function walletQuote(row,invoiceCurrency,rate,amount){
  const max=rateValid?Math.floor((remaining/factor)*scale+1e-8)/scale:0;
  const debit=rateValid?applied*factor:0;
  const residual=remaining-debit;
- const roundingCandidate=rateValid&&Number.isFinite(applied)&&applied>0&&residual>0&&residual<(bank==='KHR'?500:0.10)?residual:0;
+ const roundingCandidate=rateValid&&Number.isFinite(applied)&&applied>0&&residual>0&&residual<(bank==='KHR'?500:0.10)-1e-8?residual:0;
  return {bank,inv,cross,approved,rateValid,max,debit,remaining,roundingCandidate,
   valid:rateValid&&Number.isFinite(applied)&&applied>0&&applied<=max+1e-8&&Math.abs(applied*scale-Math.round(applied*scale))<1e-6};
 }
