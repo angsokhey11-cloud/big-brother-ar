@@ -1,0 +1,12 @@
+name: A/R cross-currency wallet checks
+on:
+  push:
+    paths: ['ar-bank-wallet-picker-v1.js','receivable-payment-ui-v1.js','tests/bank-wallet-fx.test.cjs','.github/workflows/bank-wallet-fx.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tests/bank-wallet-fx.test.cjs

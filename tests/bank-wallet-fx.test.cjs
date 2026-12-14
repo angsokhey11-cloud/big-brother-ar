@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const src=fs.readFileSync('ar-bank-wallet-picker-v1.js','utf8');
+const ctx={};vm.runInNewContext(src.slice(src.indexOf('function walletQuote('),src.indexOf('function walletMoney(')),ctx);
+const q=ctx.walletQuote;
+assert.equal(q({currency:'KHR',remaining_amount:89000,approved_exchange_rate:1},'USD',4000,22).debit,88000);
+assert.equal(q({currency:'KHR',remaining_amount:89000,approved_exchange_rate:1},'USD',4050,22).valid,false);
+assert.equal(q({currency:'KHR',remaining_amount:89000,approved_exchange_rate:1},'USD',4050,21.97).valid,true);
+assert.equal(q({currency:'USD',remaining_amount:22,approved_exchange_rate:1},'KHR',4000,88000).debit,22);
+assert.equal(q({currency:'USD',remaining_amount:22,approved_exchange_rate:1},'KHR','',88000).valid,false);
+assert.equal(q({currency:'KHR',remaining_amount:89000,approved_exchange_rate:4050},'USD',4000,22).valid,false);
+assert.equal(q({currency:'KHR',remaining_amount:89000,approved_exchange_rate:1},'KHR',1,89000).valid,true);
+assert.ok(src.includes('d.exchangeRate=Number(rate)'));
+assert.ok(!src.includes('x.invoice_currency===item.currency'));
+console.log('PASS: both FX directions, manual rate required, approved rate retained, insufficient funds blocked');

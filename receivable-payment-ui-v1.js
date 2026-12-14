@@ -134,7 +134,7 @@
         const url=typeof input==='string'?input:String(input?.url||'');
         if(url.includes('/rest/v1/rpc/bb_ar_receive_payment')&&init?.body){
           const body=JSON.parse(String(init.body));
-          if(body?.p_payload&&typeof body.p_payload==='object'){
+          if(body?.p_payload&&typeof body.p_payload==='object'&&String(body.p_payload.paymentMethod||'').toLowerCase()==='cash'){
             body.p_payload.exchangeRate=rate();
             init={...init,body:JSON.stringify(body)};
           }

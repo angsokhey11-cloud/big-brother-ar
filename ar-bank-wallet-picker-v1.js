@@ -128,6 +128,58 @@ function addBankRefreshButton(panel,customerId,render){
  };
  panel.prepend(b);
 }
+// All amounts stay in their original currency; only A/R applied amount is converted.
+function walletQuote(row,invoiceCurrency,rate,amount){
+ const bank=String(row.currency||'').toUpperCase(),inv=String(invoiceCurrency||'').toUpperCase();
+ const remaining=Number(row.remaining_amount),fx=Number(rate),applied=Number(amount);
+ const cross=bank!==inv,approved=Number(row.approved_exchange_rate||0);
+ const rateValid=!cross||(Number.isFinite(fx)&&fx>1&&(!Number.isFinite(approved)||approved<=1||Math.abs(fx-approved)<=0.000001));
+ const factor=cross?(bank==='KHR'?fx:1/fx):1;
+ const scale=inv==='KHR'?1:100;
+ const max=rateValid?Math.floor((remaining/factor)*scale+1e-8)/scale:0;
+ const debit=rateValid?applied*factor:0;
+ return {bank,inv,cross,approved,rateValid,max,debit,remaining,
+  valid:rateValid&&Number.isFinite(applied)&&applied>0&&applied<=max+1e-8&&Math.abs(applied*scale-Math.round(applied*scale))<1e-6};
+}
+function walletMoney(value,currency){
+ return currency+' '+Number(value||0).toLocaleString('en-US',{maximumFractionDigits:currency==='KHR'?4:2});
+}
+function singleWalletQuote(){
+ if(!selectedSingle)return null;
+ const input=document.getElementById('bbARWalletRate');
+ const a=document.getElementById('payAmount');
+ return walletQuote(selectedSingle.row,selectedSingle.invoiceCurrency,input?input.value:selectedSingle.rate,a?.value);
+}
+function renderSingleQuote(){
+ const out=document.getElementById('bbARWalletQuote'),q=singleWalletQuote();
+ if(!out||!q)return;
+ if(!q.rateValid){out.textContent='Enter the actual payment exchange rate (1 USD = KHR).';return;}
+ out.textContent='Available equivalent: '+walletMoney(q.max,q.inv)+' · Wallet debit: '+walletMoney(q.debit,q.bank)+' · Remaining wallet: '+walletMoney(Math.max(0,q.remaining-q.debit),q.bank)+(q.valid?'':' · Check amount to clear');
+ out.style.color=q.valid?'#146c43':'#b42318';
+}
+function selectSingleWallet(panel,row,item){
+ const inv=String(item.currency||'').toUpperCase();
+ selectedSingle={transactionId:String(row.transaction_id),rate:Number(row.approved_exchange_rate||1),customerId:String(item.customerId),invoiceId:String(item.invoiceId),invoiceCurrency:inv,row};
+ const feedback=applyRegisteredBankDetails(row,'transactionId','payBank','payDate');
+ appendBankSelectionNote(panel,feedback);
+ panel.querySelector('#bbARWalletFx')?.remove();
+ const box=document.createElement('div');box.id='bbARWalletFx';
+ box.style.cssText='padding:10px;margin:8px 0;border:1px solid #b5c7dc;border-radius:8px;background:#f4f8fc';
+ const q=walletQuote(row,inv,selectedSingle.rate,0);
+ if(q.cross){
+  const label=document.createElement('label');label.htmlFor='bbARWalletRate';label.textContent='Payment Exchange Rate · 1 USD = KHR';
+  const input=document.createElement('input');input.id='bbARWalletRate';input.type='number';input.min='1.000001';input.step='any';input.inputMode='decimal';
+  input.placeholder='Enter actual payment rate';
+  if(q.approved>1){input.value=String(q.approved);input.readOnly=true;label.textContent+=' (approved rate)';}
+  box.append(label,input);
+  input.addEventListener('input',()=>{const quote=singleWalletQuote();const a=document.getElementById('payAmount');if(quote?.rateValid&&a&&(!Number(a.value)||Number(a.value)>quote.max))a.value=String(Math.min(Number(item.outstanding),quote.max));renderSingleQuote();});
+ }
+ const result=document.createElement('div');result.id='bbARWalletQuote';result.style.cssText='margin-top:6px;font-size:12px;font-weight:700';box.append(result);
+ panel.append(box);
+ const a=document.getElementById('payAmount');const quote=singleWalletQuote();
+ if(a&&quote?.rateValid&&(!Number(a.value)||Number(a.value)>quote.max))a.value=String(Math.min(Number(item.outstanding),quote.max));
+ renderSingleQuote();
+}
 function showWallet(){
  protectTransactionIdFields();
  const bank=document.getElementById('bankFields');
@@ -142,20 +194,15 @@ function showWallet(){
  {
    panel.replaceChildren();
    addBankRefreshButton(panel,item.customerId,showWallet);
-   const valid=(Array.isArray(rows)?rows:[]).filter(x=>x.invoice_currency===item.currency&&Number(x.remaining_amount)>0);
-   if(!valid.length){panel.textContent='No registered bank balance for this customer. Staff should ask Admin to register a new bank payment.';return;}
+   const valid=(Array.isArray(rows)?rows:[]).filter(x=>['USD','KHR'].includes(String(x.currency||'').toUpperCase())&&Number(x.remaining_amount)>0);
+   if(!valid.length){const msg=document.createElement('div');msg.textContent='No available registered bank balance for this customer. Refresh to check the live wallet.';panel.append(msg);return;}
    const heading=document.createElement('strong');heading.textContent='Available Registered Bank Balance (optional)';panel.append(heading);
    const hint=document.createElement('div');hint.textContent='Use a listed balance only when it belongs to this collection. Admin can enter a new Transaction ID manually; staff must ask Admin to register a different transfer.';hint.style.cssText='font-size:12px;color:#61768c;margin-top:5px';panel.append(hint);
    valid.forEach(x=>{
      const line=document.createElement('div');line.style.margin='8px 0';
      const btn=document.createElement('button');btn.type='button';btn.textContent='Use '+x.transaction_id+' — remaining '+x.remaining_amount+' '+x.currency;
-     btn.onclick=()=>{
-       selectedSingle={transactionId:x.transaction_id,rate:Number(x.approved_exchange_rate),customerId:item.customerId};
-       const feedback=applyRegisteredBankDetails(x,'transactionId','payBank','payDate');
-       appendBankSelectionNote(panel,feedback);
-       const a=document.getElementById('payAmount');
-       if(!Number(a.value)||Number(a.value)>Number(x.equivalent_remaining)) a.value=String(Math.min(Number(item.outstanding),Number(x.equivalent_remaining)));
-     };
+     if(String(x.currency).toUpperCase()!==String(item.currency).toUpperCase())btn.textContent+=' · Convert to '+item.currency;
+     btn.onclick=()=>selectSingleWallet(panel,x,item);
      line.append(btn);appendRegisteredBankDetails(line,x);panel.append(line);
    });
  }
@@ -199,14 +246,21 @@ function install(){
  const original=window.openPayment;
  if(typeof original==='function')window.openPayment=async function(...args){const r=await original.apply(this,args);showWallet();return r;};
  document.getElementById('payMethod')?.addEventListener('change',showWallet);
+ document.getElementById('payAmount')?.addEventListener('input',renderSingleQuote);
+ document.getElementById('transactionId')?.addEventListener('input',()=>{if(selectedSingle&&String(document.getElementById('transactionId').value).trim()!==selectedSingle.transactionId){selectedSingle=null;document.getElementById('bbARWalletFx')?.remove();}});
+ document.getElementById('singleFullAmountRow')?.addEventListener('click',()=>setTimeout(renderSingleQuote,0));
  const originalApi=window.apiPost;
  if(typeof originalApi==='function')window.apiPost=async function(params){
   if(params?.action==='arPayment'&&selectedSingle&&params.paymentData){
-   try{const d=JSON.parse(params.paymentData);
-    if(d.paymentMethod==='Bank'&&d.transactionId===selectedSingle.transactionId&&d.customerId===selectedSingle.customerId){
-     d.exchangeRate=selectedSingle.rate;params={...params,paymentData:JSON.stringify(d)};
-    }
-   }catch(_){}
+   const d=JSON.parse(params.paymentData);
+   if(d.paymentMethod==='Bank'&&String(d.transactionId)===selectedSingle.transactionId){
+    if(String(d.customerId)!==selectedSingle.customerId||String(d.invoiceId)!==selectedSingle.invoiceId)throw Error('Select the registered receipt again for this invoice.');
+    const rate=document.getElementById('bbARWalletRate')?.value??selectedSingle.rate;
+    const quote=walletQuote(selectedSingle.row,selectedSingle.invoiceCurrency,rate,d.amount);
+    if(!quote.rateValid)throw Error('Enter a valid payment exchange rate before saving.');
+    if(!quote.valid)throw Error('Amount to clear exceeds the wallet equivalent or has invalid currency precision.');
+    d.exchangeRate=Number(rate);params={...params,paymentData:JSON.stringify(d)};
+   }
   }
   const receiving=['arPayment','arBatchPayment'].includes(params?.action);
   const data=receiving&&params.paymentData?(()=>{try{return JSON.parse(params.paymentData);}catch(_){return null;}})():null;
