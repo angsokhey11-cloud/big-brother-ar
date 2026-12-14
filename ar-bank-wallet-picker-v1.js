@@ -138,7 +138,9 @@ function walletQuote(row,invoiceCurrency,rate,amount){
  const scale=inv==='KHR'?1:100;
  const max=rateValid?Math.floor((remaining/factor)*scale+1e-8)/scale:0;
  const debit=rateValid?applied*factor:0;
- return {bank,inv,cross,approved,rateValid,max,debit,remaining,
+ const residual=remaining-debit;
+ const roundingCandidate=rateValid&&Number.isFinite(applied)&&applied>0&&residual>0&&residual<(bank==='KHR'?500:0.10)?residual:0;
+ return {bank,inv,cross,approved,rateValid,max,debit,remaining,roundingCandidate,
   valid:rateValid&&Number.isFinite(applied)&&applied>0&&applied<=max+1e-8&&Math.abs(applied*scale-Math.round(applied*scale))<1e-6};
 }
 function walletMoney(value,currency){
@@ -154,7 +156,7 @@ function renderSingleQuote(){
  const out=document.getElementById('bbARWalletQuote'),q=singleWalletQuote();
  if(!out||!q)return;
  if(!q.rateValid){out.textContent='Enter the actual payment exchange rate (1 USD = KHR).';return;}
- out.textContent='Available equivalent: '+walletMoney(q.max,q.inv)+' · Wallet debit: '+walletMoney(q.debit,q.bank)+' · Remaining wallet: '+walletMoney(Math.max(0,q.remaining-q.debit),q.bank)+(q.valid?'':' · Check amount to clear');
+ out.textContent='Available equivalent: '+walletMoney(q.max,q.inv)+' · Wallet debit: '+walletMoney(q.debit,q.bank)+' · Remaining before rounding: '+walletMoney(Math.max(0,q.remaining-q.debit),q.bank)+(q.valid&&q.roundingCandidate>0?' · Small balance: closes to zero on save if eligible (shared receipt safeguards apply).':'')+(q.valid?'':' · Check amount to clear');
  out.style.color=q.valid?'#146c43':'#b42318';
 }
 function selectSingleWallet(panel,row,item){

@@ -1,0 +1,4 @@
+const fs=require('node:fs'),assert=require('node:assert/strict'),vm=require('node:vm');
+const s=fs.readFileSync('ar-bank-wallet-picker-v1.js','utf8'),ctx={};vm.runInNewContext(s.slice(s.indexOf('function walletQuote('),s.indexOf('function walletMoney(')),ctx);
+const q=(currency,remaining,amount)=>ctx.walletQuote({currency,remaining_amount:remaining,approved_exchange_rate:1},currency,1,amount);
+assert.equal(q('KHR',10499,10000).roundingCandidate,499);assert.equal(q('KHR',10500,10000).roundingCandidate,0);assert.ok(Math.abs(q('USD',10.09,10).roundingCandidate-.09)<1e-8);assert.equal(q('USD',10.10,10).roundingCandidate,0);assert.equal(q('KHR',100,0).roundingCandidate,0);console.log('PASS rounding preview boundaries');
