@@ -114,9 +114,12 @@
       if(action==='arPayment'){
         const d=payload(params.paymentData);
         if(String(d.invoiceId||'')!==workspaceInvoice)throw Error('Customer invoice identity mismatch');
+        window.parent.postMessage({type:'bb-invoice-workspace-busy',invoiceId:workspaceInvoice,busy:true},location.origin);
+        try{
         const result=await rpc('bb_ar_receive_payment_workspace_v1',{p_customer_id:workspaceCustomer,p_payload:d});
         if(result?.success===true)window.parent.postMessage({type:'bb-invoice-workspace-paid',invoiceId:workspaceInvoice,customerId:workspaceCustomer},location.origin);
         return result;
+        }finally{window.parent.postMessage({type:'bb-invoice-workspace-busy',invoiceId:workspaceInvoice,busy:false},location.origin);}
       }
       if(action==='arRevision')return {success:true,revision:'workspace'};
       throw Error('Action not available in customer payment workspace');
