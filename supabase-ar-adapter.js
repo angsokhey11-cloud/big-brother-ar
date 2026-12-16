@@ -6,6 +6,8 @@
   const KEY='sb_publishable_w762jR65CWwlO30fKQsYOw_6L9grx8S';
   const SESSION_KEY='BB_SUPABASE_DEV_SESSION_V1';
   let session=null;
+  const workspaceParams=new URLSearchParams(location.search),workspace=workspaceParams.get('workspace')==='1';
+  const workspaceCustomer=workspaceParams.get('workspaceCustomerId')||'',workspaceInvoice=workspaceParams.get('workspaceInvoiceId')||'';
 
   function readSession(){
     try{return JSON.parse(localStorage.getItem(SESSION_KEY)||'null')}
@@ -98,6 +100,27 @@
 
   async function apiPost(params={}){
     const action=String(params.action||'');
+    if(workspace){
+      if(!workspaceCustomer||!workspaceInvoice)throw Error('Customer payment workspace identity missing');
+      if(action==='arList'){
+        const data=await rpc('bb_invoice_workspace_customer_ar_v1',{p_customer_id:workspaceCustomer});
+        if(data?.canReceive!==true)throw Error('All Receivable receive permission required');
+        return {...data,receivables:(data.receivables||[]).filter(row=>row.invoiceId===workspaceInvoice&&row.canReceive===true)};
+      }
+      if(action==='arDetail'){
+        if(String(params.invoiceId||'')!==workspaceInvoice)throw Error('Customer invoice identity mismatch');
+        return rpc('bb_ar_detail_by_id_all',{p_invoice_id:workspaceInvoice});
+      }
+      if(action==='arPayment'){
+        const d=payload(params.paymentData);
+        if(String(d.invoiceId||'')!==workspaceInvoice)throw Error('Customer invoice identity mismatch');
+        const result=await rpc('bb_ar_receive_payment_workspace_v1',{p_customer_id:workspaceCustomer,p_payload:d});
+        if(result?.success===true)window.parent.postMessage({type:'bb-invoice-workspace-paid',invoiceId:workspaceInvoice,customerId:workspaceCustomer},location.origin);
+        return result;
+      }
+      if(action==='arRevision')return {success:true,revision:'workspace'};
+      throw Error('Action not available in customer payment workspace');
+    }
     switch(action){
       case 'arList':
         return String(params.view||'').toLowerCase()==='all'
