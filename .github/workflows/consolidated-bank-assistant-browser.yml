@@ -1,0 +1,23 @@
+name: Bank Assistant browser tests
+on:
+  push:
+    branches: [salesman-cash-deductions-dev]
+    paths:
+      - 'tests/consolidated-bank-assistant-browser.cjs'
+      - '.github/workflows/consolidated-bank-assistant-browser.yml'
+      - 'ar-bank-assistant-v1.js'
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node tests/bank-assistant-ledger.test.cjs
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/consolidated-bank-assistant-browser.cjs
