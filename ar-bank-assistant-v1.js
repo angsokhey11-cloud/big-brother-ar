@@ -12,7 +12,7 @@ const minor=(amount,cur)=>Math.round(Math.max(0,Number(amount)||0)*scale(cur));
 const availableMinor=b=>Math.floor(Math.max(0,Number(b.equivalentRemaining)||0)*scale(b.invoiceCurrency)+0.000001);
 const key=b=>norm(b.transactionId)+'|'+norm(b.customerId);
 const state={balances:[],invoices:[],canSubmit:false,canApprove:false,canConsolidate:false,canRefund:false,active:'',search:'',location:'',expanded:new Set(),selected:new Map(),busy:false};
-let overlay,contents,notification,locationFilter,searchInput;
+let overlay,contents,notification,locationFilter,searchInput,refundHistoryButton;
 const current=()=>state.balances.find(x=>key(x)===state.active);
 function invoicesFor(b){
  return state.invoices.filter(i=>norm(i.customerId)===norm(b.customerId)&&
@@ -216,6 +216,58 @@ function openConsolidatedPayment(g,group){
   }catch(e){warning.textContent=(e.message||e)+' · Refresh the ledger before retrying if the result is uncertain.';busy=false;close.disabled=false;rows.querySelectorAll('input').forEach(x=>x.disabled=true);submit.disabled=true;}
  };
 }
+function openRefundHistory(){
+ if(state.busy||!state.canRefund&&!state.canApprove)return;
+ closeBalancePanel();
+ const backdrop=el('div','bbba-overlay'),modal=el('div','bbba-modal');
+ backdrop.style.zIndex='2147482001';modal.style.maxWidth='840px';modal.style.height='auto';modal.style.maxHeight='94dvh';
+ const head=el('div','bbba-head');head.append(el('h2','','Customer Balance Refund History'));
+ const dismiss=el('button','','✕ Close');dismiss.type='button';head.append(dismiss);
+ const body=el('div','bbba-scroll');modal.append(head,body);backdrop.append(modal);document.body.append(backdrop);balancePanel=backdrop;
+ const filters=el('div','bbba-buttons'),search=el('input','bbba-search'),go=el('button','bbba-secondary','Search'),status=el('p','bbba-muted'),rows=el('div');
+ search.placeholder='Refund ID, customer or location';search.setAttribute('aria-label','Search refund history');go.type='button';filters.append(search,go);
+ body.append(filters,el('p','bbba-muted','Latest 100 matching refunds. Pending or approved cash settlements cannot be reversed here.'),status,rows);
+ let busy=false,epoch=0;dismiss.onclick=()=>{if(!busy)closeBalancePanel()};backdrop.onclick=e=>{if(e.target===backdrop&&!busy)closeBalancePanel()};
+ async function refresh(){
+  if(busy)return;const token=++epoch;go.disabled=true;status.textContent='Loading refund history…';
+  try{
+   const data=await window.BBARAdapter.rpc('bb_customer_balance_refund_history_v1',{p_query:norm(search.value)});
+   if(balancePanel!==backdrop||token!==epoch)return;
+   if(!Array.isArray(data))throw Error('Invalid refund history');
+   rows.replaceChildren();status.textContent=data.length+' refund record(s)';
+   for(const x of data){
+    const card=el('div','bbba-detail');card.append(el('strong','',x.refundId+' · '+money(x.amount,x.currency)+' · '+x.status),
+     el('p','bbba-muted',x.customer+' · '+x.locationCode+' · '+fmt(x.date)+(x.closeId?' · '+x.closeId:'')),
+     el('p','','Reason: '+(x.reason||'—')));
+    for(const a of x.sources||[])card.append(el('div','bbba-muted',a.transactionId+' · '+money(a.amount,x.currency)+(a.reversedAt?' · Reversed':'')));
+    if(x.reversalReason)card.append(el('p','bbba-muted','Correction: '+x.reversalReason+' · '+fmt(x.reversedAt)));
+    if(x.canReverse&&state.canRefund){
+     const button=el('button','bbba-secondary','Correct unsettled refund');button.type='button';card.append(button);
+     button.onclick=()=>{
+      if(busy||card.querySelector('textarea'))return;
+      const reason=el('textarea','bbba-note');reason.placeholder='Correction reason (required)';reason.maxLength=1000;
+      const label=el('label'),check=el('input');check.type='checkbox';label.append(check,document.createTextNode(' I confirm no cash left the salesman, or the same cash has been recovered by the salesman.'));
+      const submit=el('button','bbba-secondary','Confirm correction'),feedback=el('p','bbba-muted');submit.type='button';card.append(reason,label,feedback,submit);
+      submit.onclick=async()=>{
+       if(busy)return;if(!check.checked||norm(reason.value).length<3){feedback.textContent='Confirm cash restoration and enter a reason.';return;}
+       if(!confirm('Restore '+money(x.amount,x.currency)+' to the original bank receipts? This correction cannot change approved cash settlements.'))return;
+       busy=true;submit.disabled=true;dismiss.disabled=true;go.disabled=true;reason.disabled=true;check.disabled=true;
+       try{
+        const r=await window.BBARAdapter.rpc('bb_customer_balance_refund_reverse_v1',{p_payload:{refundId:x.refundId,reason:norm(reason.value),cashRestoredConfirmed:true}});
+        if(!r?.success||r.status!=='REVERSED')throw Error('Correction not confirmed');
+        busy=false;await load();await refresh();
+       }catch(e){feedback.textContent=(e.message||e)+' · Refresh history if the result is uncertain.';}
+       finally{busy=false;submit.disabled=false;dismiss.disabled=false;go.disabled=false;reason.disabled=false;check.disabled=false;}
+      };
+     };
+    }
+    rows.append(card);
+   }
+  }catch(e){if(balancePanel===backdrop)status.textContent=e.message||'Could not load refund history';}
+  finally{if(token===epoch)go.disabled=false;}
+ }
+ go.onclick=()=>void refresh();search.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();void refresh();}};void refresh();
+}
 function openBalancePanel(g,refundMode){
  if(state.busy)return;
  closeBalancePanel();
@@ -272,7 +324,7 @@ function openBalancePanel(g,refundMode){
    try{
     const r=await window.BBARAdapter.rpc('bb_customer_balance_refund_save_v1',{p_payload:payload});if(!r?.success)throw Error('Refund not confirmed');
     try{sessionStorage.removeItem(storageKey)}catch(_){}
-    sending=false;closeBalancePanel();await load();alert('Refund '+r.refundId+' registered. Available for the assigned salesman’s Cash Collection Close.');
+    sending=false;closeBalancePanel();await load();alert(r.status==='REVERSED'?'Refund '+r.refundId+' was already corrected. No new refund was posted.':'Refund '+r.refundId+' registered. Status: '+(r.status||'AVAILABLE')+'.');
    }catch(e){
     const rejected=Number(e.httpStatus)>=400&&Number(e.httpStatus)<500&&/^(P0001|22[A-Z0-9]{3}|23[A-Z0-9]{3}|42501)$/.test(e.dbCode||'');
     if(rejected){try{sessionStorage.removeItem(storageKey)}catch(_){};feedback.textContent='Refund rejected: '+(e.message||e)+' · Refresh if the available balance changed.';}
@@ -357,6 +409,7 @@ async function load(){
   state.balances=Array.isArray(data.balances)?data.balances:[];
   state.invoices=Array.isArray(data.invoices)?data.invoices:[];
   state.canSubmit=!!data.canSubmit;state.canApprove=!!data.canApprove;state.canConsolidate=!!data.canConsolidate;state.canRefund=!!data.canRefund;
+  if(refundHistoryButton)refundHistoryButton.hidden=!(state.canRefund||state.canApprove);
   state.balances=state.balances.filter(b=>Number(b.remainingAmount)>0);
   if(!state.balances.some(b=>key(b)===state.active))clearActive();
   const valid=new Set(state.balances.map(groupKey));state.expanded=new Set([...state.expanded].filter(id=>valid.has(id)));
@@ -393,7 +446,7 @@ async function submit(b,note,btn){
  }catch(e){alert('Could not submit recommendation: '+(e.message||e))}
  finally{state.busy=false;btn.disabled=false;btn.textContent='Submit to Pending Payment Review'}
 }
-function open(){if(!overlay||state.busy)return;state.expanded.clear();clearActive();state.search='';state.location='';state.balances=[];state.invoices=[];state.canSubmit=false;if(searchInput)searchInput.value='';updateLocations();overlay.hidden=false;document.body.classList.add('bbba-open');render();void load()}
+function open(){if(!overlay||state.busy)return;state.expanded.clear();clearActive();state.search='';state.location='';state.balances=[];state.invoices=[];state.canSubmit=false;state.canRefund=false;state.canApprove=false;if(refundHistoryButton)refundHistoryButton.hidden=true;if(searchInput)searchInput.value='';updateLocations();overlay.hidden=false;document.body.classList.add('bbba-open');render();void load()}
 function close(){if(balancePanel)return;if(overlay)overlay.hidden=true;document.body.classList.remove('bbba-open')}
 function install(){
  if(!window.BBARAdapter?.rpc)return;
@@ -422,6 +475,7 @@ function install(){
  const modal=el('div','bbba-modal'),header=el('div','bbba-head');
  header.append(el('h2','', '🏦 Bank Assistant'));
  const refresh=el('button','','↻ Refresh');refresh.onclick=()=>void load();header.append(refresh);
+ refundHistoryButton=el('button','','Refund History');refundHistoryButton.type='button';refundHistoryButton.hidden=true;refundHistoryButton.onclick=openRefundHistory;header.append(refundHistoryButton);
  locationFilter=el('select','bbba-location');locationFilter.setAttribute('aria-label','Filter location');updateLocations();locationFilter.onchange=()=>{if(state.busy){locationFilter.value=state.location;return}state.location=locationFilter.value;render()};header.append(locationFilter);
  const search=el('input','bbba-search');searchInput=search;search.placeholder='Search customer, payer, transaction';search.setAttribute('aria-label','Search customer or transaction');search.oninput=()=>{if(state.busy){search.value=state.search;return}state.search=search.value;render()};header.append(search);
  const dismiss=el('button','','✕ Close');dismiss.onclick=close;header.append(dismiss);
