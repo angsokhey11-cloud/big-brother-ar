@@ -13,7 +13,7 @@ async function main(){
     const base={customerId:'C1',customer:'Test Cafe',locationCode:'TEST-01',currency:'USD',invoiceCurrency:'USD',bankName:'ABA',usedAmount:0,exchangeRate:1};
     const rows=[{...base,transactionId:'TX1',receivedDate:'2026-12-18',remainingAmount:13,equivalentRemaining:13},{...base,transactionId:'TX2',receivedDate:'2026-12-19',remainingAmount:5,equivalentRemaining:5}];
     const invoices=[{customerId:'C1',currency:'USD',invoiceId:'I1',invoiceNo:'INV-1',invoiceDate:'2026-12-18',outstanding:10},{customerId:'C1',currency:'USD',invoiceId:'I2',invoiceNo:'INV-2',invoiceDate:'2026-12-19',outstanding:8},{customerId:'OTHER',currency:'USD',invoiceId:'OTHER',invoiceNo:'INV-OTHER',outstanding:18}];
-    window.calls=[];window.saved=!admin;window.failRefund=true;
+    window.calls=[];window.saved=!admin;window.failRefund=true;window.corrected=false;
     window.BBARAdapter={ensureSession:async()=>({user:{id:'synthetic-user'}}),rpc:async(name,args={})=>{
       window.calls.push({name,args});
       if(name==='bb_ar_bank_assistant_list_v1')return {success:true,balances:rows.map(x=>({...x,consolidationId:window.saved?group.groupId:''})),invoices,canSubmit:true,canApprove:admin,canRefund:admin,canConsolidate:admin};
@@ -22,6 +22,8 @@ async function main(){
       if(name==='bb_ar_consolidated_submit_v1')return {success:true,requestId:'ARR-TEST',sources:group.sources};
       if(name==='bb_customer_balance_refund_context_v1')return {salesmanStaffId:'TEST-SALE',salesmanName:'Test Salesman',locationCode:'TEST-01'};
       if(name==='bb_customer_balance_refund_save_v1'){if(window.failRefund){window.failRefund=false;throw Error('Synthetic lost response');}return {success:true,refundId:'CBR-TEST'};}
+      if(name==='bb_customer_balance_refund_history_v1')return [{refundId:'CBR-HISTORY',customer:'Test Cafe',locationCode:'TEST-01',date:'2026-12-19',amount:12,currency:'USD',status:window.corrected?'REVERSED':'AVAILABLE',reason:'Original refund',canReverse:!window.corrected,sources:[{transactionId:'TX1',amount:12}],reversalReason:window.corrected?'Recovered cash':''},{refundId:'CBR-SETTLED',customer:'Test Cafe',locationCode:'TEST-01',amount:5,currency:'USD',status:'USED',closeId:'DCC-TEST',canReverse:false}];
+      if(name==='bb_customer_balance_refund_reverse_v1'){window.corrected=true;return {success:true,status:'REVERSED',refundId:'CBR-HISTORY'};}
       throw Error('Unexpected RPC: '+name);
     }};
    },admin);
@@ -37,6 +39,7 @@ async function main(){
     assert.deepEqual(saved.p_transaction_ids,['TX1','TX2']);
    }else{
     assert.equal(await page.getByRole('button',{name:'Refund Balance',exact:true}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'Refund History',exact:true}).count(),0);
    }
    await page.getByRole('button',{name:'Consolidate Balance',exact:true}).click();
    await page.getByRole('button',{name:'Use for A/R Payment',exact:true}).click();
@@ -66,6 +69,19 @@ async function main(){
     const attempts=await page.evaluate(()=>window.calls.filter(x=>x.name==='bb_customer_balance_refund_save_v1').map(x=>x.args.p_payload));
     assert.equal(attempts.length,2);assert.deepEqual(attempts[0],attempts[1]);assert.equal(attempts[0].amount,7);
     assert.equal(await page.evaluate(()=>sessionStorage.length),0);
+    await page.getByRole('button',{name:'Refund History',exact:true}).click();
+    panel=page.locator('.bbba-overlay').last();
+    assert.equal(await panel.getByRole('button',{name:'Correct unsettled refund'}).count(),1);
+    await panel.getByRole('button',{name:'Correct unsettled refund'}).click();
+    await panel.getByPlaceholder('Correction reason (required)').fill('Recovered cash');
+    await panel.getByRole('button',{name:'Confirm correction'}).click();
+    assert.equal(await page.evaluate(()=>window.calls.filter(x=>x.name==='bb_customer_balance_refund_reverse_v1').length),0);
+    await panel.getByLabel(/I confirm no cash left/).check();
+    await panel.getByRole('button',{name:'Confirm correction'}).click();
+    await panel.getByText('CBR-HISTORY · $12.00 · REVERSED',{exact:true}).waitFor();
+    assert.equal(await panel.getByRole('button',{name:'Correct unsettled refund'}).count(),0);
+    const correction=await page.evaluate(()=>window.calls.find(x=>x.name==='bb_customer_balance_refund_reverse_v1').args.p_payload);
+    assert.deepEqual(correction,{refundId:'CBR-HISTORY',reason:'Recovered cash',cashRestoredConfirmed:true});
    }
    assert.deepEqual(errors,[]);
    console.log((admin?'Admin desktop':'Staff mobile')+' Bank Assistant Chromium workflow: PASS');
