@@ -1,0 +1,31 @@
+name: Isolated authenticated Bank Assistant acceptance
+on:
+  push:
+    branches: [salesman-cash-deductions-dev]
+    paths:
+      - 'tests/authenticated-bank-assistant.cjs'
+      - '.github/workflows/authenticated-bank-assistant-test.yml'
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      BB_TEST_PUBLISHABLE_KEY: ${{ secrets.BB_TEST_PUBLISHABLE_KEY }}
+      BB_TEST_ADMIN_EMAIL: ${{ secrets.BB_TEST_ADMIN_EMAIL }}
+      BB_TEST_ADMIN_PASSWORD: ${{ secrets.BB_TEST_ADMIN_PASSWORD }}
+      BB_TEST_STAFF_EMAIL: ${{ secrets.BB_TEST_STAFF_EMAIL }}
+      BB_TEST_STAFF_PASSWORD: ${{ secrets.BB_TEST_STAFF_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check isolated acceptance credentials
+        run: |
+          node --check tests/authenticated-bank-assistant.cjs
+          node -e 'if(["BB_TEST_PUBLISHABLE_KEY","BB_TEST_ADMIN_EMAIL","BB_TEST_ADMIN_PASSWORD","BB_TEST_STAFF_EMAIL","BB_TEST_STAFF_PASSWORD"].some(k=>!process.env[k])) { console.error("NOT RUN: isolated test credentials not configured."); process.exit(1); }'
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/authenticated-bank-assistant.cjs
