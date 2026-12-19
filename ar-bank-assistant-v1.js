@@ -155,6 +155,93 @@ function headings(table,labels){
  for(const [label,klass] of labels)cell(row,'th',label,klass).scope='col';
  head.append(row);table.append(head);
 }
+// A customer-level consolidated view uses original receipts, not a new bank transaction.
+let balancePanel=null;
+function closeBalancePanel(){balancePanel?.remove();balancePanel=null;}
+function localDay(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Phnom_Penh',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).reduce((o,p)=>(o[p.type]=p.value,o),{});}
+function today(){const p=localDay();return p.year+'-'+p.month+'-'+p.day;}
+function sourceGroups(rows){
+ const result=new Map();
+ for(const b of rows){const c=norm(b.currency).toUpperCase();if(!['USD','KHR'].includes(c)||!(Number(b.remainingAmount)>0))continue;
+ const k=JSON.stringify([c,norm(b.invoiceCurrency||c).toUpperCase(),Number(b.exchangeRate||1)]);
+ if(!result.has(k))result.set(k,{key:k,currency:c,invoiceCurrency:norm(b.invoiceCurrency||c).toUpperCase(),rate:Number(b.exchangeRate||1),rows:[]});
+ result.get(k).rows.push(b);}
+ return [...result.values()];
+}
+function openBalancePanel(g,refundMode){
+ if(state.busy)return;
+ closeBalancePanel();
+ const backdrop=el('div','bbba-overlay'),modal=el('div','bbba-modal');
+ backdrop.style.zIndex='2147482001';modal.style.maxWidth='720px';modal.style.height='auto';modal.style.maxHeight='94dvh';
+ const header=el('div','bbba-head');header.append(el('h2','',refundMode?'Refund Customer Balance':'Consolidate Balance'));
+ const dismiss=el('button','','✕ Close');dismiss.type='button';header.append(dismiss);
+ const body=el('div','bbba-scroll');body.style.padding='12px';
+ modal.append(header,body);backdrop.append(modal);document.body.append(backdrop);balancePanel=backdrop;
+ let sending=false;dismiss.onclick=()=>{if(!sending)closeBalancePanel()};backdrop.onclick=e=>{if(e.target===backdrop&&!sending)closeBalancePanel()};
+ body.append(el('strong','',g.name+' · '+g.location),el('p','bbba-muted','Original bank receipts and dates are retained. No new cash or bank receipt is created.'));
+ const choices=refundMode?['USD','KHR'].map(c=>({key:c,currency:c,invoiceCurrency:c,rows:g.rows.filter(b=>norm(b.currency).toUpperCase()===c)})).filter(x=>x.rows.length):sourceGroups(g.rows);
+ if(!choices.length){body.append(el('p','','No available balance. Refresh the ledger.'));return;}
+ const groupSelect=el('select','bbba-location');groupSelect.setAttribute('aria-label','Balance currency and group');
+ choices.forEach(x=>{const o=el('option','',x.currency+(refundMode?'':(' · invoice '+x.invoiceCurrency+(x.currency!==x.invoiceCurrency?' · rate '+x.rate:''))));o.value=x.key;groupSelect.append(o)});
+ body.append(groupSelect);
+ const list=el('div'),total=el('div','bbba-summary');body.append(list,total);
+ let selected=new Set(),context=null;
+ const currentGroup=()=>choices.find(x=>x.key===groupSelect.value)||choices[0];
+ const selectedRows=()=>currentGroup().rows.filter(b=>selected.has(b.transactionId));
+ const totalMinor=()=>selectedRows().reduce((n,b)=>n+minor(b.remainingAmount,currentGroup().currency),0);
+ const amount=el('input','bbba-search');amount.type='number';amount.min='0';amount.inputMode='decimal';amount.setAttribute('aria-label','Refund amount');
+ const date=el('input','bbba-search');date.type='date';date.value=today();date.max=today();date.setAttribute('aria-label','Refund date');
+ const reason=el('textarea','bbba-search');reason.placeholder='Refund reason (required)';reason.maxLength=1000;
+ const paid=el('input');paid.type='checkbox';const paidLabel=el('label');paidLabel.append(paid,document.createTextNode(' I confirm the salesman already returned this cash to the customer.'));
+ const who=el('p','bbba-muted','Checking assigned salesman…'),feedback=el('p','bbba-muted');
+ const save=el('button','bbba-secondary','Register confirmed refund');save.type='button';
+ const toRefund=el('button','bbba-secondary','Refund selected balance');toRefund.type='button';
+ function refreshTotal(resetAmount=false){
+  const c=currentGroup().currency,n=totalMinor()/scale(c);
+  total.textContent='Selected '+selectedRows().length+' original receipt(s) · '+money(n,c);
+  amount.step=c==='KHR'?'1':'0.01';amount.max=String(n);
+  if(resetAmount)amount.value=String(n);
+  save.disabled=sending||!context||n<=0;toRefund.disabled=n<=0;
+ }
+ function paint(){
+  selected=new Set(currentGroup().rows.map(b=>b.transactionId));list.replaceChildren();
+  for(const b of currentGroup().rows){
+   const label=el('label');label.style.cssText='display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #dce7f0';
+   const check=el('input');check.type='checkbox';check.checked=true;check.onchange=()=>{if(check.checked)selected.add(b.transactionId);else selected.delete(b.transactionId);refreshTotal(true)};
+   const name=el('span','',fmt(b.receivedDate)+' · '+b.transactionId+' · '+money(b.remainingAmount,b.currency));label.append(check,name);list.append(label);
+  }refreshTotal(true);
+ }
+ groupSelect.onchange=paint;
+ if(refundMode){
+  for(const [title,node] of [['Assigned salesman / location',who],['Refund amount',amount],['Refund date',date],['Reason',reason]]){const label=el('label','',title);label.style.display='block';body.append(label,node);}
+  body.append(paidLabel,feedback,save);
+  window.BBARAdapter.rpc('bb_customer_balance_refund_context_v1',{p_customer_id:g.customerId}).then(r=>{if(balancePanel!==backdrop)return;context=r;who.textContent=r.salesmanName+' · '+r.locationCode;refreshTotal()}).catch(e=>{who.textContent=e.message||'Refund access denied';save.disabled=true});
+  save.onclick=async()=>{
+   if(sending||!context)return;const c=currentGroup().currency,n=Number(amount.value),ids=selectedRows().map(b=>b.transactionId);
+   if(!ids.length||!Number.isFinite(n)||n<=0||n*scale(c)>totalMinor()+0.00001||Math.abs(n*scale(c)-Math.round(n*scale(c)))>0.00001||!date.value||date.value>today()||norm(reason.value).length<3||!paid.checked){feedback.textContent='Check amount, date, reason and physical cash confirmation.';return;}
+   const payload={customerId:g.customerId,salesmanStaffId:context.salesmanStaffId,currency:c,amount:n,refundDate:date.value,reason:norm(reason.value),cashPaidConfirmed:true,transactionIds:ids.sort()};
+   const fingerprint=JSON.stringify(payload),storageKey='bb:refund:pending:'+g.customerId;
+   let previous=null;try{previous=JSON.parse(sessionStorage.getItem(storageKey)||'null')}catch(_){}
+   if(previous&&previous.fingerprint!==fingerprint){feedback.textContent='A previous refund result is unresolved. Refresh the original ledger and reconcile it before entering a different refund.';return;}
+   if(!globalThis.crypto?.randomUUID){feedback.textContent='Secure request identifier unavailable.';return;}
+   payload.requestId=previous?.id||crypto.randomUUID();
+   if(!confirm('Register '+money(n,c)+' already refunded to '+g.name+'? This immediately reduces the customer balance.'))return;
+   try{sessionStorage.setItem(storageKey,JSON.stringify({fingerprint,id:payload.requestId}))}catch(_){feedback.textContent='Unable to protect refund retry. Enable session storage.';return;}
+   sending=true;save.disabled=true;dismiss.disabled=true;groupSelect.disabled=true;amount.disabled=true;date.disabled=true;reason.disabled=true;paid.disabled=true;
+   list.querySelectorAll('input').forEach(x=>x.disabled=true);
+   try{
+    const r=await window.BBARAdapter.rpc('bb_customer_balance_refund_save_v1',{p_payload:payload});if(!r?.success)throw Error('Refund not confirmed');
+    try{sessionStorage.removeItem(storageKey)}catch(_){}
+    sending=false;closeBalancePanel();await load();alert('Refund '+r.refundId+' registered. Available for the assigned salesman’s Cash Collection Close.');
+   }catch(e){feedback.textContent='Refund not confirmed: '+(e.message||e)+' · Retry identical details to avoid duplicate posting.';}
+   finally{sending=false;dismiss.disabled=false;groupSelect.disabled=false;amount.disabled=false;date.disabled=false;reason.disabled=false;paid.disabled=false;list.querySelectorAll('input').forEach(x=>x.disabled=false);refreshTotal();}
+  };
+ }else{
+  body.append(el('p','bbba-muted','This view groups compatible balances for selection. Individual source transactions remain available to the existing invoice and A/R workflows.'));
+  if(state.canApprove){body.append(toRefund);toRefund.onclick=()=>openBalancePanel({...g,rows:selectedRows()},true);}
+ }
+ paint();
+}
 function render(){
  if(!contents)return;
  const scroll=contents.scrollTop;contents.replaceChildren();
@@ -174,6 +261,10 @@ function render(){
   cell(row,'td',g.location||'—');cell(row,'td',g.rows.length,'bbba-num');cell(row,'td',money(g.total.USD,'USD'),'bbba-num');cell(row,'td',money(g.total.KHR,'KHR'),'bbba-num');body.append(row);
   if(!expanded)return;
   const er=el('tr','bbba-expanded'),ec=el('td');ec.colSpan=6;
+  const actions=el('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px';
+  const consolidate=el('button','bbba-secondary','Consolidate Balance');consolidate.type='button';consolidate.onclick=()=>openBalancePanel(g,false);actions.append(consolidate);
+  if(state.canApprove){const refund=el('button','bbba-secondary','Refund Balance');refund.type='button';refund.onclick=()=>openBalancePanel(g,true);actions.append(refund);}
+  ec.append(actions);
   const wrap=el('div','bbba-transactions-wrap'),tx=el('table','bbba-transactions'),tb=el('tbody');
   headings(tx,[['#','bbba-no'],['Received date ↑',''],['Transaction ID / Bank',''],['Original','bbba-num'],['Used','bbba-num'],['Available','bbba-num'],['Status',''],['Action','']]);
   g.rows.forEach((b,j)=>{
@@ -241,7 +332,7 @@ async function submit(b,note,btn){
  finally{state.busy=false;btn.disabled=false;btn.textContent='Submit to Pending Payment Review'}
 }
 function open(){if(!overlay||state.busy)return;state.expanded.clear();clearActive();state.search='';state.location='';state.balances=[];state.invoices=[];state.canSubmit=false;if(searchInput)searchInput.value='';updateLocations();overlay.hidden=false;document.body.classList.add('bbba-open');render();void load()}
-function close(){if(overlay)overlay.hidden=true;document.body.classList.remove('bbba-open')}
+function close(){if(balancePanel)return;if(overlay)overlay.hidden=true;document.body.classList.remove('bbba-open')}
 function install(){
  if(!window.BBARAdapter?.rpc)return;
  const anchor=$('bbARBankSyncControls')||document.querySelector('.filters');if(!anchor)return;
