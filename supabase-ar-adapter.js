@@ -31,10 +31,13 @@
     try{data=text?JSON.parse(text):{}}
     catch(_){data={message:text}}
     if(!response.ok){
-      throw new Error(
+      const error=new Error(
         data.message||data.error_description||data.error||
         ('Accounts Receivable database request failed ('+response.status+')')
       );
+      error.httpStatus=response.status;
+      error.dbCode=typeof data.code==='string'?data.code:'';
+      throw error;
     }
     return data;
   }
