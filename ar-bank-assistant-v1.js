@@ -170,6 +170,52 @@ function sourceGroups(rows){
  result.get(k).rows.push(b);}
  return [...result.values()];
 }
+function openConsolidatedPayment(g,group){
+ if(state.busy||!state.canSubmit)return;
+ closeBalancePanel();
+ const ids=new Set((group.sources||[]).map(x=>x.transactionId));
+ const sources=g.rows.filter(x=>ids.has(x.transactionId)&&x.consolidationId===group.groupId);
+ const invCurrency=group.invoiceCurrency,unit=scale(invCurrency);
+ const capacity=sources.reduce((sum,x)=>sum+availableMinor(x),0);
+ const synthetic={customerId:g.customerId,invoiceCurrency:invCurrency,equivalentRemaining:capacity/unit};
+ const invoices=invoicesFor(synthetic);
+ const picks=new Map(recommend(synthetic).picks.map(x=>[norm(x.id),x.amount]));
+ const backdrop=el('div','bbba-overlay'),modal=el('div','bbba-modal');
+ backdrop.style.zIndex='2147482001';modal.style.maxWidth='780px';modal.style.height='auto';modal.style.maxHeight='94dvh';
+ const head=el('div','bbba-head');head.append(el('h2','','Use Consolidated Balance'));
+ const close=el('button','','✕ Close');close.type='button';head.append(close);
+ const body=el('div','bbba-scroll');body.style.padding='12px';modal.append(head,body);backdrop.append(modal);document.body.append(backdrop);balancePanel=backdrop;
+ let busy=false;close.onclick=()=>{if(!busy)closeBalancePanel()};backdrop.onclick=e=>{if(e.target===backdrop&&!busy)closeBalancePanel()};
+ body.append(el('strong','',g.name+' · '+group.groupId),el('p','bbba-muted','Original bank receipts remain separate; Admin approves one request. Eligible sources are used oldest first.'));
+ const list=el('div','bbba-summary');for(const x of sources)list.append(el('div','',fmt(x.receivedDate)+' · '+x.transactionId+' · '+money(x.equivalentRemaining,invCurrency)));body.append(list);
+ const rows=el('div','bbba-invoices'),summary=el('div','bbba-summary'),warning=el('div','bbba-error'),note=el('textarea','bbba-note');
+ note.placeholder='Optional message for Admin';note.maxLength=300;note.rows=2;
+ const submit=el('button','bbba-primary','Submit to Pending Payment Review');submit.type='button';
+ function validateLocal(){
+  let total=0,error='';
+  for(const x of invoices){const n=Number(picks.get(norm(x.invoiceId))||0);if(!Number.isFinite(n)||n<0||n>Number(x.outstanding)||Math.abs(n*unit-Math.round(n*unit))>0.00001)error='Check invoice amounts and currency precision.';total+=Math.round(n*unit);}
+  if(total>capacity)error='Selected amount exceeds consolidated available balance.';
+  summary.textContent=money(total/unit,invCurrency)+' selected of '+money(capacity/unit,invCurrency);
+  warning.textContent=error;submit.disabled=busy||!!error||total<=0;return !submit.disabled;
+ }
+ for(const x of invoices){
+  const id=norm(x.invoiceId),line=el('div','bbba-invoice'),label=el('label','bbba-invoice-label'),check=el('input'),amount=el('input','bbba-amount');
+  check.type='checkbox';check.checked=picks.has(id);amount.type='number';amount.min='0';amount.step=String(1/unit);amount.max=String(x.outstanding);amount.value=picks.has(id)?String(picks.get(id)):'';amount.disabled=!check.checked;
+  label.append(check,el('span','',x.invoiceNo+' · '+money(x.outstanding,x.currency)));line.append(label,amount);rows.append(line);
+  check.onchange=()=>{if(check.checked){picks.set(id,Math.min(Number(x.outstanding),capacity/unit));amount.value=String(picks.get(id));}else{picks.delete(id);amount.value='';}amount.disabled=!check.checked;validateLocal();};
+  amount.oninput=()=>{picks.set(id,Number(amount.value));validateLocal();};
+ }
+ if(!invoices.length)rows.append(el('p','bbba-muted','No eligible outstanding invoices for this currency.'));
+ body.append(rows,summary,warning,note,submit);validateLocal();
+ submit.onclick=async()=>{if(!validateLocal())return;const allocations=[...picks].filter(([id,n])=>n>0).map(([invoiceId,amount])=>({invoiceId,amount:String(amount)}));
+  if(!confirm('Send consolidated balance allocations for Admin approval? No money is deducted until approval.'))return;
+  busy=true;close.disabled=true;submit.disabled=true;rows.querySelectorAll('input').forEach(x=>x.disabled=true);
+  try{const r=await window.BBARAdapter.rpc('bb_ar_consolidated_submit_v1',{p_payload:{customerId:g.customerId,groupId:group.groupId,allocations,note:norm(note.value)}});
+   if(!r?.success)throw Error('Request not confirmed');
+   busy=false;closeBalancePanel();await load();alert('Sent '+r.requestId+' to Pending Payment Review · '+r.sources.length+' original receipt(s).');
+  }catch(e){warning.textContent=(e.message||e)+' · Refresh the ledger before retrying if the result is uncertain.';busy=false;close.disabled=false;rows.querySelectorAll('input').forEach(x=>x.disabled=true);submit.disabled=true;}
+ };
+}
 function openBalancePanel(g,refundMode){
  if(state.busy)return;
  closeBalancePanel();
@@ -251,7 +297,7 @@ function openBalancePanel(g,refundMode){
  }else{
   body.append(el('p','bbba-muted','Save compatible receipts as one live consolidation. Its balance is the sum of the original remaining receipts, never additional credit.'));
   const saved=el('div','bbba-summary','Loading saved consolidations…');body.append(saved);
-  window.BBARAdapter.rpc('bb_customer_balance_group_list_v1',{p_customer_id:g.customerId}).then(groups=>{if(balancePanel!==backdrop)return;saved.replaceChildren();if(!groups?.length){saved.textContent='No saved consolidations.';return;}for(const group of groups){const row=el('div');row.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';row.append(el('strong','',group.groupId+' · '+money(group.remainingAmount,group.currency)));if(state.canRefund&&Number(group.remainingAmount)>0){const use=el('button','bbba-secondary','Refund this consolidation');use.type='button';use.onclick=()=>{const refs=new Set((group.sources||[]).map(x=>x.transactionId));openBalancePanel({...g,rows:g.rows.filter(x=>refs.has(x.transactionId))},true);};row.append(use);}saved.append(row);}}).catch(e=>{saved.textContent=e.message||'Could not load saved consolidations';});
+  window.BBARAdapter.rpc('bb_customer_balance_group_list_v1',{p_customer_id:g.customerId}).then(groups=>{if(balancePanel!==backdrop)return;saved.replaceChildren();if(!groups?.length){saved.textContent='No saved consolidations.';return;}for(const group of groups){const row=el('div');row.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';row.append(el('strong','',group.groupId+' · '+money(group.remainingAmount,group.currency)));if(state.canSubmit&&Number(group.remainingAmount)>0){const pay=el('button','bbba-secondary','Use for A/R Payment');pay.type='button';pay.onclick=()=>openConsolidatedPayment(g,group);row.append(pay);}if(state.canRefund&&Number(group.remainingAmount)>0){const use=el('button','bbba-secondary','Refund this consolidation');use.type='button';use.onclick=()=>{const refs=new Set((group.sources||[]).map(x=>x.transactionId));openBalancePanel({...g,rows:g.rows.filter(x=>refs.has(x.transactionId))},true);};row.append(use);}saved.append(row);}}).catch(e=>{saved.textContent=e.message||'Could not load saved consolidations';});
   if(state.canConsolidate){body.append(feedback,saveGroup);saveGroup.onclick=async()=>{if(sending||selectedRows().length<2)return;sending=true;saveGroup.disabled=true;dismiss.disabled=true;groupSelect.disabled=true;list.querySelectorAll('input').forEach(x=>x.disabled=true);try{const r=await window.BBARAdapter.rpc('bb_customer_balance_group_save_v1',{p_customer_id:g.customerId,p_transaction_ids:selectedRows().map(x=>x.transactionId)});if(!r?.success)throw Error('Consolidation not confirmed');sending=false;closeBalancePanel();await load();alert('Saved '+r.groupId+' · '+money(r.remainingAmount,r.currency)+'. No new bank transaction or credit was created.');}catch(e){feedback.textContent=e.message||'Could not save consolidation';}finally{sending=false;dismiss.disabled=false;groupSelect.disabled=false;list.querySelectorAll('input').forEach(x=>x.disabled=false);refreshTotal();}};}
   if(state.canRefund){body.append(toRefund);toRefund.onclick=()=>openBalancePanel({...g,rows:selectedRows()},true);}
  }
@@ -392,7 +438,7 @@ function install(){
   if(method)method.disabled=false;if(transaction)transaction.readOnly=false;
   if(request?.requestType==='Bank Assistant'){
    const meta=$('requestReviewMeta');
-   if(meta)meta.append(el('div','bbba-summary','Bank Assistant · Original bank received date is preserved. A/R Payment Date will be Admin approval date.'));
+   if(meta){meta.append(el('div','bbba-summary','Bank Assistant · Original bank received date is preserved. A/R Payment Date will be Admin approval date.'));for(const x of request.consolidatedSources||[])meta.append(el('div','bbba-muted',fmt(x.receivedDate)+' · '+x.transactionId+' · '+x.bankName+' · '+money(x.amount,request.currency)));}
    if(method){method.value='Bank';method.disabled=true}
    if(transaction){transaction.value=request.transactionId;transaction.readOnly=true}
   }
