@@ -11,7 +11,7 @@ const fmt=v=>{const m=norm(v).match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[3]+'-
 const minor=(amount,cur)=>Math.round(Math.max(0,Number(amount)||0)*scale(cur));
 const availableMinor=b=>Math.floor(Math.max(0,Number(b.equivalentRemaining)||0)*scale(b.invoiceCurrency)+0.000001);
 const key=b=>norm(b.transactionId)+'|'+norm(b.customerId);
-const state={balances:[],invoices:[],canSubmit:false,canApprove:false,active:'',search:'',location:'',expanded:new Set(),selected:new Map(),busy:false};
+const state={balances:[],invoices:[],canSubmit:false,canApprove:false,canConsolidate:false,canRefund:false,active:'',search:'',location:'',expanded:new Set(),selected:new Map(),busy:false};
 let overlay,contents,notification,locationFilter,searchInput;
 const current=()=>state.balances.find(x=>key(x)===state.active);
 function invoicesFor(b){
@@ -163,8 +163,10 @@ function today(){const p=localDay();return p.year+'-'+p.month+'-'+p.day;}
 function sourceGroups(rows){
  const result=new Map();
  for(const b of rows){const c=norm(b.currency).toUpperCase();if(!['USD','KHR'].includes(c)||!(Number(b.remainingAmount)>0))continue;
- const k=JSON.stringify([c,norm(b.invoiceCurrency||c).toUpperCase(),Number(b.exchangeRate||1)]);
- if(!result.has(k))result.set(k,{key:k,currency:c,invoiceCurrency:norm(b.invoiceCurrency||c).toUpperCase(),rate:Number(b.exchangeRate||1),rows:[]});
+ const inv=norm(b.invoiceCurrency||c).toUpperCase(),rate=c===inv?1:Number(b.exchangeRate||0);
+ if(!(rate>0))continue;
+ const k=JSON.stringify([c,inv,rate]);
+ if(!result.has(k))result.set(k,{key:k,currency:c,invoiceCurrency:inv,rate,rows:[]});
  result.get(k).rows.push(b);}
  return [...result.values()];
 }
@@ -196,19 +198,20 @@ function openBalancePanel(g,refundMode){
  const who=el('p','bbba-muted','Checking assigned salesman…'),feedback=el('p','bbba-muted');
  const save=el('button','bbba-secondary','Register confirmed refund');save.type='button';
  const toRefund=el('button','bbba-secondary','Refund selected balance');toRefund.type='button';
+ const saveGroup=el('button','bbba-secondary','Save Consolidation');saveGroup.type='button';
  function refreshTotal(resetAmount=false){
   const c=currentGroup().currency,n=totalMinor()/scale(c);
   total.textContent='Selected '+selectedRows().length+' original receipt(s) · '+money(n,c);
   amount.step=c==='KHR'?'1':'0.01';amount.max=String(n);
   if(resetAmount)amount.value=String(n);
-  save.disabled=sending||!context||n<=0;toRefund.disabled=n<=0;
+  save.disabled=sending||!context||n<=0;toRefund.disabled=sending||n<=0;saveGroup.disabled=sending||selectedRows().length<2;
  }
  function paint(){
   selected=new Set(currentGroup().rows.map(b=>b.transactionId));list.replaceChildren();
   for(const b of currentGroup().rows){
    const label=el('label');label.style.cssText='display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #dce7f0';
    const check=el('input');check.type='checkbox';check.checked=true;check.onchange=()=>{if(check.checked)selected.add(b.transactionId);else selected.delete(b.transactionId);refreshTotal(true)};
-   const name=el('span','',fmt(b.receivedDate)+' · '+b.transactionId+' · '+money(b.remainingAmount,b.currency));label.append(check,name);list.append(label);
+   const name=el('span','',fmt(b.receivedDate)+' · '+b.transactionId+' · '+money(b.remainingAmount,b.currency)+(b.consolidationId?' · '+b.consolidationId:''));label.append(check,name);list.append(label);
   }refreshTotal(true);
  }
  groupSelect.onchange=paint;
@@ -237,8 +240,11 @@ function openBalancePanel(g,refundMode){
    finally{sending=false;dismiss.disabled=false;groupSelect.disabled=false;amount.disabled=false;date.disabled=false;reason.disabled=false;paid.disabled=false;list.querySelectorAll('input').forEach(x=>x.disabled=false);refreshTotal();}
   };
  }else{
-  body.append(el('p','bbba-muted','This view groups compatible balances for selection. Individual source transactions remain available to the existing invoice and A/R workflows.'));
-  if(state.canApprove){body.append(toRefund);toRefund.onclick=()=>openBalancePanel({...g,rows:selectedRows()},true);}
+  body.append(el('p','bbba-muted','Save compatible receipts as one live consolidation. Its balance is the sum of the original remaining receipts, never additional credit.'));
+  const saved=el('div','bbba-summary','Loading saved consolidations…');body.append(saved);
+  window.BBARAdapter.rpc('bb_customer_balance_group_list_v1',{p_customer_id:g.customerId}).then(groups=>{if(balancePanel!==backdrop)return;saved.replaceChildren();if(!groups?.length){saved.textContent='No saved consolidations.';return;}for(const group of groups){const row=el('div');row.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';row.append(el('strong','',group.groupId+' · '+money(group.remainingAmount,group.currency)));if(state.canRefund&&Number(group.remainingAmount)>0){const use=el('button','bbba-secondary','Refund this consolidation');use.type='button';use.onclick=()=>{const refs=new Set((group.sources||[]).map(x=>x.transactionId));openBalancePanel({...g,rows:g.rows.filter(x=>refs.has(x.transactionId))},true);};row.append(use);}saved.append(row);}}).catch(e=>{saved.textContent=e.message||'Could not load saved consolidations';});
+  if(state.canConsolidate){body.append(feedback,saveGroup);saveGroup.onclick=async()=>{if(sending||selectedRows().length<2)return;sending=true;saveGroup.disabled=true;dismiss.disabled=true;groupSelect.disabled=true;list.querySelectorAll('input').forEach(x=>x.disabled=true);try{const r=await window.BBARAdapter.rpc('bb_customer_balance_group_save_v1',{p_customer_id:g.customerId,p_transaction_ids:selectedRows().map(x=>x.transactionId)});if(!r?.success)throw Error('Consolidation not confirmed');sending=false;closeBalancePanel();await load();alert('Saved '+r.groupId+' · '+money(r.remainingAmount,r.currency)+'. No new bank transaction or credit was created.');}catch(e){feedback.textContent=e.message||'Could not save consolidation';}finally{sending=false;dismiss.disabled=false;groupSelect.disabled=false;list.querySelectorAll('input').forEach(x=>x.disabled=false);refreshTotal();}};}
+  if(state.canRefund){body.append(toRefund);toRefund.onclick=()=>openBalancePanel({...g,rows:selectedRows()},true);}
  }
  paint();
 }
@@ -263,7 +269,7 @@ function render(){
   const er=el('tr','bbba-expanded'),ec=el('td');ec.colSpan=6;
   const actions=el('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px';
   const consolidate=el('button','bbba-secondary','Consolidate Balance');consolidate.type='button';consolidate.onclick=()=>openBalancePanel(g,false);actions.append(consolidate);
-  if(state.canApprove){const refund=el('button','bbba-secondary','Refund Balance');refund.type='button';refund.onclick=()=>openBalancePanel(g,true);actions.append(refund);}
+  if(state.canRefund){const refund=el('button','bbba-secondary','Refund Balance');refund.type='button';refund.onclick=()=>openBalancePanel(g,true);actions.append(refund);}
   ec.append(actions);
   const wrap=el('div','bbba-transactions-wrap'),tx=el('table','bbba-transactions'),tb=el('tbody');
   headings(tx,[['#','bbba-no'],['Received date ↑',''],['Transaction ID / Bank',''],['Original','bbba-num'],['Used','bbba-num'],['Available','bbba-num'],['Status',''],['Action','']]);
@@ -272,6 +278,7 @@ function render(){
    cell(line,'td',j+1,'bbba-no');cell(line,'td',fmt(b.receivedDate));
    const ref=cell(line,'td');ref.append(el('strong','',b.transactionId),el('small','bbba-muted',norm(b.bankName)||'Bank unknown'));
    if(norm(b.payer))ref.append(el('small','bbba-muted','Payer: '+norm(b.payer)));
+   if(norm(b.consolidationId))ref.append(el('small','bbba-muted','Consolidated: '+norm(b.consolidationId)));
    cell(line,'td',money(b.originalAmount??(Number(b.remainingAmount)+Number(b.usedAmount||0)),b.currency),'bbba-num');
    cell(line,'td',money(b.usedAmount,b.currency),'bbba-num');
    const av=cell(line,'td',money(b.remainingAmount,b.currency),'bbba-num');
@@ -294,7 +301,7 @@ async function load(){
   if(!data?.success)throw Error('Invalid Bank Assistant response');
   state.balances=Array.isArray(data.balances)?data.balances:[];
   state.invoices=Array.isArray(data.invoices)?data.invoices:[];
-  state.canSubmit=!!data.canSubmit;state.canApprove=!!data.canApprove;
+  state.canSubmit=!!data.canSubmit;state.canApprove=!!data.canApprove;state.canConsolidate=!!data.canConsolidate;state.canRefund=!!data.canRefund;
   state.balances=state.balances.filter(b=>Number(b.remainingAmount)>0);
   if(!state.balances.some(b=>key(b)===state.active))clearActive();
   const valid=new Set(state.balances.map(groupKey));state.expanded=new Set([...state.expanded].filter(id=>valid.has(id)));
