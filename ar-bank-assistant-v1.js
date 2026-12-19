@@ -187,7 +187,7 @@ function openBalancePanel(g,refundMode){
  choices.forEach(x=>{const o=el('option','',x.currency+(refundMode?'':(' · invoice '+x.invoiceCurrency+(x.currency!==x.invoiceCurrency?' · rate '+x.rate:''))));o.value=x.key;groupSelect.append(o)});
  body.append(groupSelect);
  const list=el('div'),total=el('div','bbba-summary');body.append(list,total);
- let selected=new Set(),context=null;
+ let selected=new Set(),context=null,storageKey='';
  const currentGroup=()=>choices.find(x=>x.key===groupSelect.value)||choices[0];
  const selectedRows=()=>currentGroup().rows.filter(b=>selected.has(b.transactionId));
  const totalMinor=()=>selectedRows().reduce((n,b)=>n+minor(b.remainingAmount,currentGroup().currency),0);
@@ -218,26 +218,35 @@ function openBalancePanel(g,refundMode){
  if(refundMode){
   for(const [title,node] of [['Assigned salesman / location',who],['Refund amount',amount],['Refund date',date],['Reason',reason]]){const label=el('label','',title);label.style.display='block';body.append(label,node);}
   body.append(paidLabel,feedback,save);
-  window.BBARAdapter.rpc('bb_customer_balance_refund_context_v1',{p_customer_id:g.customerId}).then(r=>{if(balancePanel!==backdrop)return;context=r;who.textContent=r.salesmanName+' · '+r.locationCode;refreshTotal()}).catch(e=>{who.textContent=e.message||'Refund access denied';save.disabled=true});
-  save.onclick=async()=>{
-   if(sending||!context)return;const c=currentGroup().currency,n=Number(amount.value),ids=selectedRows().map(b=>b.transactionId);
-   if(!ids.length||!Number.isFinite(n)||n<=0||n*scale(c)>totalMinor()+0.00001||Math.abs(n*scale(c)-Math.round(n*scale(c)))>0.00001||!date.value||date.value>today()||norm(reason.value).length<3||!paid.checked){feedback.textContent='Check amount, date, reason and physical cash confirmation.';return;}
-   const payload={customerId:g.customerId,salesmanStaffId:context.salesmanStaffId,currency:c,amount:n,refundDate:date.value,reason:norm(reason.value),cashPaidConfirmed:true,transactionIds:ids.sort()};
-   const fingerprint=JSON.stringify(payload),storageKey='bb:refund:pending:'+g.customerId;
-   let previous=null;try{previous=JSON.parse(sessionStorage.getItem(storageKey)||'null')}catch(_){}
-   if(previous&&previous.fingerprint!==fingerprint){feedback.textContent='A previous refund result is unresolved. Refresh the original ledger and reconcile it before entering a different refund.';return;}
-   if(!globalThis.crypto?.randomUUID){feedback.textContent='Secure request identifier unavailable.';return;}
-   payload.requestId=previous?.id||crypto.randomUUID();
-   if(!confirm('Register '+money(n,c)+' already refunded to '+g.name+'? This immediately reduces the customer balance.'))return;
-   try{sessionStorage.setItem(storageKey,JSON.stringify({fingerprint,id:payload.requestId}))}catch(_){feedback.textContent='Unable to protect refund retry. Enable session storage.';return;}
-   sending=true;save.disabled=true;dismiss.disabled=true;groupSelect.disabled=true;amount.disabled=true;date.disabled=true;reason.disabled=true;paid.disabled=true;
-   list.querySelectorAll('input').forEach(x=>x.disabled=true);
+  const recover=el('button','bbba-secondary','Retry unresolved refund');recover.type='button';recover.hidden=true;body.append(recover);
+  const syncRecovery=()=>{try{recover.hidden=!storageKey||!sessionStorage.getItem(storageKey)}catch(_){recover.hidden=true}};
+  const setBusy=v=>{sending=v;save.disabled=v||!context;dismiss.disabled=v;recover.disabled=v;groupSelect.disabled=v;amount.disabled=v;date.disabled=v;reason.disabled=v;paid.disabled=v;list.querySelectorAll('input').forEach(x=>x.disabled=v);};
+  async function postRefund(payload){
+   setBusy(true);
    try{
     const r=await window.BBARAdapter.rpc('bb_customer_balance_refund_save_v1',{p_payload:payload});if(!r?.success)throw Error('Refund not confirmed');
     try{sessionStorage.removeItem(storageKey)}catch(_){}
     sending=false;closeBalancePanel();await load();alert('Refund '+r.refundId+' registered. Available for the assigned salesman’s Cash Collection Close.');
-   }catch(e){feedback.textContent='Refund not confirmed: '+(e.message||e)+' · Retry identical details to avoid duplicate posting.';}
-   finally{sending=false;dismiss.disabled=false;groupSelect.disabled=false;amount.disabled=false;date.disabled=false;reason.disabled=false;paid.disabled=false;list.querySelectorAll('input').forEach(x=>x.disabled=false);refreshTotal();}
+   }catch(e){
+    const rejected=Number(e.httpStatus)>=400&&Number(e.httpStatus)<500&&/^(P0001|22[A-Z0-9]{3}|23[A-Z0-9]{3}|42501)$/.test(e.dbCode||'');
+    if(rejected){try{sessionStorage.removeItem(storageKey)}catch(_){};feedback.textContent='Refund rejected: '+(e.message||e)+' · Refresh if the available balance changed.';}
+    else feedback.textContent='Refund result is uncertain: '+(e.message||e)+' · Use Retry unresolved refund to check with the original request ID.';
+   }finally{setBusy(false);syncRecovery();refreshTotal();}
+  }
+  recover.onclick=async()=>{if(sending||!storageKey)return;let pending;try{pending=JSON.parse(sessionStorage.getItem(storageKey)||'null')}catch(_){}if(!pending?.id||!pending.fingerprint)return;let payload;try{payload=JSON.parse(pending.fingerprint)}catch(_){feedback.textContent='Invalid stored refund details';return;}if(payload.customerId!==g.customerId)return;payload.requestId=pending.id;if(!confirm('Retry the same refund request for '+money(payload.amount,payload.currency)+'? The existing request ID prevents posting twice.'))return;await postRefund(payload);};
+  Promise.all([window.BBARAdapter.ensureSession(),window.BBARAdapter.rpc('bb_customer_balance_refund_context_v1',{p_customer_id:g.customerId})]).then(([session,r])=>{if(balancePanel!==backdrop)return;const actor=norm(session?.user?.id);if(!actor)throw Error('Signed-in user identity unavailable');storageKey='bb:refund:pending:'+actor+':'+g.customerId;context=r;who.textContent=r.salesmanName+' · '+r.locationCode;syncRecovery();refreshTotal()}).catch(e=>{who.textContent=e.message||'Refund access denied';save.disabled=true});
+  save.onclick=async()=>{
+   if(sending||!context)return;const c=currentGroup().currency,n=Number(amount.value),ids=selectedRows().map(b=>b.transactionId);
+   if(!ids.length||!Number.isFinite(n)||n<=0||n*scale(c)>totalMinor()+0.00001||Math.abs(n*scale(c)-Math.round(n*scale(c)))>0.00001||!date.value||date.value>today()||norm(reason.value).length<3||!paid.checked){feedback.textContent='Check amount, date, reason and physical cash confirmation.';return;}
+   const payload={customerId:g.customerId,salesmanStaffId:context.salesmanStaffId,currency:c,amount:n,refundDate:date.value,reason:norm(reason.value),cashPaidConfirmed:true,transactionIds:ids.sort()};
+   const fingerprint=JSON.stringify(payload);if(!storageKey){feedback.textContent='Secure refund session unavailable.';return;}
+   let previous=null;try{previous=JSON.parse(sessionStorage.getItem(storageKey)||'null')}catch(_){}
+   if(previous&&previous.fingerprint!==fingerprint){feedback.textContent='A previous refund result is unresolved. Use Retry unresolved refund before entering a different refund.';syncRecovery();return;}
+   if(!globalThis.crypto?.randomUUID){feedback.textContent='Secure request identifier unavailable.';return;}
+   payload.requestId=previous?.id||crypto.randomUUID();
+   if(!confirm('Register '+money(n,c)+' already refunded to '+g.name+'? This immediately reduces the customer balance.'))return;
+   try{sessionStorage.setItem(storageKey,JSON.stringify({fingerprint,id:payload.requestId}))}catch(_){feedback.textContent='Unable to protect refund retry. Enable session storage.';return;}
+   await postRefund(payload);
   };
  }else{
   body.append(el('p','bbba-muted','Save compatible receipts as one live consolidation. Its balance is the sum of the original remaining receipts, never additional credit.'));
