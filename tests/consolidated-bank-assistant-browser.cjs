@@ -41,8 +41,15 @@ async function main(){
     assert.equal(await page.getByRole('button',{name:'Refund Balance',exact:true}).count(),0);
     assert.equal(await page.getByRole('button',{name:'Refund History',exact:true}).count(),0);
    }
-   await page.getByRole('button',{name:'Consolidate Balance',exact:true}).click();
-   await page.getByRole('button',{name:'Use for A/R Payment',exact:true}).click();
+   const groupRow=page.locator('tr[data-consolidation-id="CBG-TEST"]');
+   await groupRow.waitFor();
+   assert.equal(await groupRow.locator('.bbba-group-total').textContent(),'$18.00');
+   assert.equal(await page.locator('.bbba-transactions tbody tr').count(),1);
+   await groupRow.getByRole('button',{name:'View sources (2)'}).click();
+   assert.equal(await page.locator('.bbba-source-row').count(),3);
+   await page.getByRole('button',{name:'Hide sources',exact:true}).click();
+   assert.equal(await page.locator('.bbba-source-row').count(),0);
+   await groupRow.getByRole('button',{name:'Select consolidated balance'}).click();
    let panel=page.locator('.bbba-overlay').last();
    assert.equal(await panel.locator('input[type=checkbox]:checked').count(),2);
    assert.deepEqual(await panel.locator('input[type=number]').evaluateAll(xs=>xs.map(x=>x.value)),['10','8']);
