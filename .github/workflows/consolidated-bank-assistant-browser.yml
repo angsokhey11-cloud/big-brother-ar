@@ -1,7 +1,7 @@
 name: Bank Assistant browser tests
 on:
   push:
-    branches: [salesman-cash-deductions-dev]
+    branches: [salesman-cash-deductions-dev, refund-date-edit-dev]
     paths:
       - 'tests/consolidated-bank-assistant-browser.cjs'
       - '.github/workflows/consolidated-bank-assistant-browser.yml'
