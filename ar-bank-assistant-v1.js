@@ -508,6 +508,7 @@ function install(){
  overlay=el('div','bbba-overlay');overlay.id='bbARBankAssistantOverlay';overlay.hidden=true;
  const modal=el('div','bbba-modal'),header=el('div','bbba-head');
  header.append(el('h2','', '🏦 Bank Assistant'));
+ header.append(el('small','bbba-muted','Grouped ledger · 20-Dec v2'));
  const refresh=el('button','','↻ Refresh');refresh.onclick=()=>void load();header.append(refresh);
  refundHistoryButton=el('button','','Refund History');refundHistoryButton.type='button';refundHistoryButton.hidden=true;refundHistoryButton.onclick=openRefundHistory;header.append(refundHistoryButton);
  locationFilter=el('select','bbba-location');locationFilter.setAttribute('aria-label','Filter location');updateLocations();locationFilter.onchange=()=>{if(state.busy){locationFilter.value=state.location;return}state.location=locationFilter.value;render()};header.append(locationFilter);
