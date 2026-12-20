@@ -238,7 +238,7 @@ function openRefundHistory(){
  const body=el('div','bbba-scroll');modal.append(head,body);backdrop.append(modal);document.body.append(backdrop);balancePanel=backdrop;
  const filters=el('div','bbba-buttons'),search=el('input','bbba-search'),go=el('button','bbba-secondary','Search'),status=el('p','bbba-muted'),rows=el('div');
  search.placeholder='Refund ID, customer or location';search.setAttribute('aria-label','Search refund history');go.type='button';filters.append(search,go);
- body.append(filters,el('p','bbba-muted','Latest 100 matching refunds. Pending or approved cash settlements cannot be reversed here.'),status,rows);
+ body.append(filters,el('p','bbba-muted','Latest 100 matching refunds. Edit or reverse only unclaimed refunds; pending and approved cash settlements are locked.'),status,rows);
  let busy=false,epoch=0;dismiss.onclick=()=>{if(!busy)closeBalancePanel()};backdrop.onclick=e=>{if(e.target===backdrop&&!busy)closeBalancePanel()};
  async function refresh(){
   if(busy)return;const token=++epoch;go.disabled=true;status.textContent='Loading refund history…';
@@ -253,13 +253,36 @@ function openRefundHistory(){
      el('p','','Reason: '+(x.reason||'—')));
     for(const a of x.sources||[])card.append(el('div','bbba-muted',a.transactionId+' · '+money(a.amount,x.currency)+(a.reversedAt?' · Reversed':'')));
     if(x.reversalReason)card.append(el('p','bbba-muted','Correction: '+x.reversalReason+' · '+fmt(x.reversedAt)));
+    for(const edit of x.dateEdits||[])card.append(el('p','bbba-muted','Date edited: '+fmt(edit.oldDate)+' → '+fmt(edit.newDate)+' · '+(edit.editedBy||'Admin')+' · '+fmt(edit.editedAt)+' · '+edit.reason));
+    if(x.canEditDate&&state.canRefund){
+     const edit=el('button','bbba-secondary','Edit Refund Date');edit.type='button';card.append(edit);
+     edit.onclick=()=>{
+      if(busy||card.querySelector('textarea'))return;
+      const date=el('input','bbba-search');date.type='date';date.value=x.date;date.max=today();if(x.earliestDate)date.min=x.earliestDate;date.setAttribute('aria-label','New refund date');
+      const reason=el('textarea','bbba-note');reason.placeholder='Date correction reason (required)';reason.maxLength=1000;
+      const save=el('button','bbba-secondary','Save Refund Date'),cancel=el('button','bbba-secondary','Cancel date edit'),feedback=el('p','bbba-muted');save.type=cancel.type='button';
+      const form=el('div','bbba-summary');form.append(el('p','','Current refund date: '+fmt(x.date)),date,reason,feedback,save,cancel);card.append(form);edit.disabled=true;
+      cancel.onclick=()=>{if(!busy){form.remove();edit.disabled=false;}};
+      save.onclick=async()=>{
+       if(busy)return;
+       if(!date.value||date.value>today()||(date.min&&date.value<date.min)||date.value===x.date||norm(reason.value).length<3){feedback.textContent='Choose a different valid date and enter a reason.';return;}
+       busy=true;++epoch;save.disabled=cancel.disabled=dismiss.disabled=go.disabled=date.disabled=reason.disabled=true;
+       try{
+        const r=await window.BBARAdapter.rpc('bb_customer_balance_refund_edit_date_v1',{p_payload:{refundId:x.refundId,refundDate:date.value,expectedDate:x.date,reason:norm(reason.value)}});
+        if(!r?.success||r.refundDate!==date.value)throw Error('Date edit not confirmed');
+        busy=false;await refresh();
+       }catch(e){feedback.textContent=(e.message||e)+' · Refresh history if the result is uncertain.';}
+       finally{busy=false;save.disabled=cancel.disabled=dismiss.disabled=go.disabled=date.disabled=reason.disabled=false;}
+      };
+     };
+    }
     if(x.canReverse&&state.canRefund){
-     const button=el('button','bbba-secondary','Correct unsettled refund');button.type='button';card.append(button);
+     const button=el('button','bbba-secondary','Reverse unsettled refund');button.type='button';card.append(button);
      button.onclick=()=>{
       if(busy||card.querySelector('textarea'))return;
       const reason=el('textarea','bbba-note');reason.placeholder='Correction reason (required)';reason.maxLength=1000;
       const label=el('label'),check=el('input');check.type='checkbox';label.append(check,document.createTextNode(' I confirm no cash left the salesman, or the same cash has been recovered by the salesman.'));
-      const submit=el('button','bbba-secondary','Confirm correction'),feedback=el('p','bbba-muted');submit.type='button';card.append(reason,label,feedback,submit);
+      const submit=el('button','bbba-secondary','Confirm full reversal'),feedback=el('p','bbba-muted');submit.type='button';card.append(reason,label,feedback,submit);
       submit.onclick=async()=>{
        if(busy)return;if(!check.checked||norm(reason.value).length<3){feedback.textContent='Confirm cash restoration and enter a reason.';return;}
        if(!confirm('Restore '+money(x.amount,x.currency)+' to the original bank receipts? This correction cannot change approved cash settlements.'))return;
@@ -508,7 +531,7 @@ function install(){
  overlay=el('div','bbba-overlay');overlay.id='bbARBankAssistantOverlay';overlay.hidden=true;
  const modal=el('div','bbba-modal'),header=el('div','bbba-head');
  header.append(el('h2','', '🏦 Bank Assistant'));
- header.append(el('small','bbba-muted','Grouped ledger · 20-Dec v2'));
+ header.append(el('small','bbba-muted','Grouped ledger · Refund date edit v3'));
  const refresh=el('button','','↻ Refresh');refresh.onclick=()=>void load();header.append(refresh);
  refundHistoryButton=el('button','','Refund History');refundHistoryButton.type='button';refundHistoryButton.hidden=true;refundHistoryButton.onclick=openRefundHistory;header.append(refundHistoryButton);
  locationFilter=el('select','bbba-location');locationFilter.setAttribute('aria-label','Filter location');updateLocations();locationFilter.onchange=()=>{if(state.busy){locationFilter.value=state.location;return}state.location=locationFilter.value;render()};header.append(locationFilter);
