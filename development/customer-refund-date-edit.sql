@@ -13,7 +13,7 @@ returns jsonb language plpgsql security definer set search_path='' as $$
 declare
  v_actor uuid:=auth.uid();v_id text:=btrim(coalesce(p_payload->>'refundId',''));v_reason text:=btrim(coalesce(p_payload->>'reason',''));
  v_date date:=nullif(p_payload->>'refundDate','')::date;v_old date:=nullif(p_payload->>'expectedDate','')::date;
- d private.bb_customer_balance_refunds%rowtype; a record;v_min date;v_total numeric;
+ d private.bb_customer_balance_refunds%rowtype; v_source record;v_min date;v_total numeric;
 begin
  if v_actor is null or not public.bb_is_active_user() or not public.bb_is_admin() or not public.bb_has_module_access('accounts_receivable','edit') then raise exception 'Admin A/R edit permission required';end if;
  if v_date is null or v_old is null or v_date>(now() at time zone 'Asia/Phnom_Penh')::date or length(v_reason) not between 3 and 1000 then raise exception 'Valid refund date, previous date and reason required';end if;
@@ -22,9 +22,9 @@ begin
  if d.status<>'AVAILABLE' or d.close_id is not null then raise exception 'Only unsettled refunds can be edited';end if;
  if d.refund_date=v_date then return jsonb_build_object('success',true,'unchanged',true,'refundId',v_id,'refundDate',v_date);end if;
  if d.refund_date<>v_old then raise exception 'Refund date changed; refresh history';end if;
- for a in select distinct transaction_id from public.bb_bank_balance_allocations where payment_source='REFUND' and payment_id=v_id and reversed_at is null order by transaction_id loop
-  perform pg_advisory_xact_lock(hashtext('BB_BANK_TX_'||a.transaction_id));
-  perform 1 from public.bb_verified_bank_transactions where transaction_id=a.transaction_id for update;
+ for v_source in select distinct transaction_id from public.bb_bank_balance_allocations where payment_source='REFUND' and payment_id=v_id and reversed_at is null order by transaction_id loop
+  perform pg_advisory_xact_lock(hashtext('BB_BANK_TX_'||v_source.transaction_id));
+  perform 1 from public.bb_verified_bank_transactions where transaction_id=v_source.transaction_id for update;
  end loop;
  select max(coalesce(t.received_date,t.created_at::date)),coalesce(sum(a.applied_bank_amount),0) into v_min,v_total from public.bb_bank_balance_allocations a join public.bb_verified_bank_transactions t on t.transaction_id=a.transaction_id where a.payment_id=v_id and a.payment_source='REFUND' and a.reversed_at is null;
  if v_min is null or v_total<>d.amount then raise exception 'Original refund allocations do not reconcile';end if;
