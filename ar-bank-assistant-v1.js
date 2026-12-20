@@ -11,7 +11,7 @@ const fmt=v=>{const m=norm(v).match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[3]+'-
 const minor=(amount,cur)=>Math.round(Math.max(0,Number(amount)||0)*scale(cur));
 const availableMinor=b=>Math.floor(Math.max(0,Number(b.equivalentRemaining)||0)*scale(b.invoiceCurrency)+0.000001);
 const key=b=>norm(b.transactionId)+'|'+norm(b.customerId);
-const state={balances:[],invoices:[],canSubmit:false,canApprove:false,canConsolidate:false,canRefund:false,active:'',search:'',location:'',expanded:new Set(),selected:new Map(),busy:false};
+const state={balances:[],invoices:[],canSubmit:false,canApprove:false,canConsolidate:false,canRefund:false,active:'',search:'',location:'',expanded:new Set(),expandedSources:new Set(),selected:new Map(),busy:false};
 let overlay,contents,notification,locationFilter,searchInput,refundHistoryButton;
 const current=()=>state.balances.find(x=>key(x)===state.active);
 function invoicesFor(b){
@@ -170,13 +170,24 @@ function sourceGroups(rows){
  result.get(k).rows.push(b);}
  return [...result.values()];
 }
+function ledgerEntries(rows){
+ const entries=[],byGroup=new Map();
+ for(const b of rows){
+  const id=norm(b.consolidationId);
+  if(!id){entries.push({receipt:b});continue;}
+  if(!byGroup.has(id)){const x={groupId:id,currency:norm(b.currency),invoiceCurrency:norm(b.invoiceCurrency||b.currency),rows:[]};byGroup.set(id,x);entries.push(x);}
+  byGroup.get(id).rows.push(b);
+ }
+ return entries.map(x=>x.receipt?x:{...x,remainingAmount:x.rows.reduce((n,b)=>n+minor(b.remainingAmount,x.currency),0)/scale(x.currency),sources:x.rows.map(b=>({transactionId:b.transactionId,remainingAmount:b.remainingAmount}))});
+}
+function recordedSource(b){return !!norm(b.bankName)&&!!norm(b.receivedDate);}
 function openConsolidatedPayment(g,group){
  if(state.busy||!state.canSubmit)return;
  closeBalancePanel();
  const ids=new Set((group.sources||[]).map(x=>x.transactionId));
  const sources=g.rows.filter(x=>ids.has(x.transactionId)&&x.consolidationId===group.groupId);
  const invCurrency=group.invoiceCurrency,unit=scale(invCurrency);
- const capacity=sources.reduce((sum,x)=>sum+availableMinor(x),0);
+ const capacity=sources.filter(recordedSource).reduce((sum,x)=>sum+availableMinor(x),0);
  const synthetic={customerId:g.customerId,invoiceCurrency:invCurrency,equivalentRemaining:capacity/unit};
  const invoices=invoicesFor(synthetic);
  const picks=new Map(recommend(synthetic).picks.map(x=>[norm(x.id),x.amount]));
@@ -187,7 +198,8 @@ function openConsolidatedPayment(g,group){
  const body=el('div','bbba-scroll');body.style.padding='12px';modal.append(head,body);backdrop.append(modal);document.body.append(backdrop);balancePanel=backdrop;
  let busy=false;close.onclick=()=>{if(!busy)closeBalancePanel()};backdrop.onclick=e=>{if(e.target===backdrop&&!busy)closeBalancePanel()};
  body.append(el('strong','',g.name+' · '+group.groupId),el('p','bbba-muted','Original bank receipts remain separate; Admin approves one request. Eligible sources are used oldest first.'));
- const list=el('div','bbba-summary');for(const x of sources)list.append(el('div','',fmt(x.receivedDate)+' · '+x.transactionId+' · '+money(x.equivalentRemaining,invCurrency)));body.append(list);
+ const list=el('div','bbba-summary');for(const x of sources)list.append(el('div','',fmt(x.receivedDate)+' · '+x.transactionId+' · '+money(x.equivalentRemaining,invCurrency)+(recordedSource(x)?'':' · Missing bank/date — not eligible for consolidated A/R payment')));body.append(list);
+ if(sources.some(x=>!recordedSource(x)))body.append(el('p','bbba-error','Some receipts need their original bank or received date verified before consolidated A/R approval. Their remaining balances are still included in your customer ledger.'));
  const rows=el('div','bbba-invoices'),summary=el('div','bbba-summary'),warning=el('div','bbba-error'),note=el('textarea','bbba-note');
  note.placeholder='Optional message for Admin';note.maxLength=300;note.rows=2;
  const submit=el('button','bbba-primary','Submit to Pending Payment Review');submit.type='button';
@@ -380,9 +392,9 @@ function render(){
   ec.append(actions);
   const wrap=el('div','bbba-transactions-wrap'),tx=el('table','bbba-transactions'),tb=el('tbody');
   headings(tx,[['#','bbba-no'],['Received date ↑',''],['Transaction ID / Bank',''],['Original','bbba-num'],['Used','bbba-num'],['Available','bbba-num'],['Status',''],['Action','']]);
-  g.rows.forEach((b,j)=>{
+  function renderReceipt(b,j,source=false){
    const active=state.active===key(b),line=el('tr',active?'active':'');
-   cell(line,'td',j+1,'bbba-no');cell(line,'td',fmt(b.receivedDate));
+   cell(line,'td',j+1,'bbba-no');cell(line,'td',fmt(b.receivedDate));if(source)line.classList.add('bbba-source-row');
    const ref=cell(line,'td');ref.append(el('strong','',b.transactionId),el('small','bbba-muted',norm(b.bankName)||'Bank unknown'));
    if(norm(b.payer))ref.append(el('small','bbba-muted','Payer: '+norm(b.payer)));
    if(norm(b.consolidationId))ref.append(el('small','bbba-muted','Consolidated: '+norm(b.consolidationId)));
@@ -395,6 +407,28 @@ function render(){
    pick.onclick=()=>{if(state.busy)return;if(active)clearActive();else{state.active=key(b);state.selected=new Map(recommend(b).picks.map(x=>[norm(x.id),x.amount]))}render();if(state.active)$('bbBADetail')?.scrollIntoView({block:'nearest'})};
    action.append(pick);tb.append(line);
    if(active){const dr=el('tr'),dc=el('td'),area=el('div');dc.colSpan=8;area.id='bbBADetail';dc.append(area);dr.append(dc);tb.append(dr)}
+  }
+  ledgerEntries(g.rows).forEach((entry,j)=>{
+   if(entry.receipt){renderReceipt(entry.receipt,j);return;}
+   const group=entry,groupKey=JSON.stringify([g.id,group.groupId]),expanded=state.expandedSources.has(groupKey);
+   const line=el('tr','bbba-consolidated-row');
+   line.dataset.consolidationId=group.groupId;
+   cell(line,'td',j+1,'bbba-no');
+   const dates=group.rows.map(x=>norm(x.receivedDate)).filter(Boolean).sort();
+   cell(line,'td',dates.length?(fmt(dates[0])+(dates[0]!==dates.at(-1)?' – '+fmt(dates.at(-1)):'')):'Not recorded');
+   const ref=cell(line,'td');ref.append(el('strong','',group.groupId),el('small','bbba-muted','Consolidated balance · '+group.rows.length+' available original receipt(s)'));
+   const sumField=field=>group.rows.reduce((n,b)=>n+minor(field(b),group.currency),0)/scale(group.currency);
+   cell(line,'td',money(sumField(b=>b.originalAmount??(Number(b.remainingAmount)+Number(b.usedAmount||0))),group.currency),'bbba-num');
+   cell(line,'td',money(sumField(b=>b.usedAmount),group.currency),'bbba-num');
+   const av=cell(line,'td',undefined,'bbba-num');av.append(el('strong','bbba-group-total',money(group.remainingAmount,group.currency)));
+   const eligible=group.rows.filter(recordedSource).reduce((n,b)=>n+availableMinor(b),0)/scale(group.invoiceCurrency);
+   if(group.rows.some(b=>!recordedSource(b)))av.append(el('small','bbba-muted',money(eligible,group.invoiceCurrency)+' with recorded bank/date'));
+   else if(group.invoiceCurrency!==group.currency)av.append(el('small','bbba-muted','A/R '+money(eligible,group.invoiceCurrency)));
+   cell(line,'td','Consolidated');
+   const action=cell(line,'td'),buttons=el('div','bbba-group-actions');
+   if(state.canSubmit){const select=el('button','bbba-secondary','Select consolidated balance');select.type='button';select.disabled=eligible<=0;select.onclick=()=>openConsolidatedPayment(g,group);buttons.append(select);}
+   const show=el('button','bbba-secondary',expanded?'Hide sources':'View sources ('+group.rows.length+')');show.type='button';show.setAttribute('aria-expanded',String(expanded));show.onclick=()=>{if(state.busy)return;if(expanded){state.expandedSources.delete(groupKey);if(group.rows.some(b=>key(b)===state.active))clearActive();}else state.expandedSources.add(groupKey);render();};buttons.append(show);action.append(buttons);tb.append(line);
+   if(expanded){const note=el('tr','bbba-source-row'),td=cell(note,'td','Original receipts below are already included in the consolidated balance (not additional credit).');td.colSpan=8;tb.append(note);group.rows.forEach((b,k)=>renderReceipt(b,k,true));}
   });
   tx.append(tb);wrap.append(tx);ec.append(wrap);er.append(ec);body.append(er);
  });
@@ -446,7 +480,7 @@ async function submit(b,note,btn){
  }catch(e){alert('Could not submit recommendation: '+(e.message||e))}
  finally{state.busy=false;btn.disabled=false;btn.textContent='Submit to Pending Payment Review'}
 }
-function open(){if(!overlay||state.busy)return;state.expanded.clear();clearActive();state.search='';state.location='';state.balances=[];state.invoices=[];state.canSubmit=false;state.canRefund=false;state.canApprove=false;if(refundHistoryButton)refundHistoryButton.hidden=true;if(searchInput)searchInput.value='';updateLocations();overlay.hidden=false;document.body.classList.add('bbba-open');render();void load()}
+function open(){if(!overlay||state.busy)return;state.expanded.clear();clearActive();state.expandedSources.clear();state.search='';state.location='';state.balances=[];state.invoices=[];state.canSubmit=false;state.canRefund=false;state.canApprove=false;if(refundHistoryButton)refundHistoryButton.hidden=true;if(searchInput)searchInput.value='';updateLocations();overlay.hidden=false;document.body.classList.add('bbba-open');render();void load()}
 function close(){if(balancePanel)return;if(overlay)overlay.hidden=true;document.body.classList.remove('bbba-open')}
 function install(){
  if(!window.BBARAdapter?.rpc)return;
@@ -459,7 +493,7 @@ function install(){
  '.bbba-head h2{font-size:18px;margin:0;flex:1}.bbba-head button,.bbba-secondary{background:#fff;color:#185991;border:1px solid #abc6df;border-radius:8px;padding:8px;cursor:pointer;font-weight:700}'+
  '.bbba-search{padding:8px;border:1px solid #bcd0e2;border-radius:8px;flex:1;max-width:260px;min-width:140px}.bbba-status{padding:9px 12px;color:#607890;font-size:12px}'+
  '.bbba-scroll{overflow:auto;flex:1;padding:12px}.bbba-summary{background:#eef7fe;padding:9px;font-size:12px;font-weight:700;border-radius:8px;margin:8px 0}'+
- '.bbba-location{padding:8px;border:1px solid #bcd0e2;border-radius:8px;background:white;color:#233b52}.bbba-ledger,.bbba-transactions{width:100%;border-collapse:separate;border-spacing:0;font-size:13px;color:#233b52}.bbba-ledger>thead>tr>th{position:sticky;top:0;z-index:2;background:#e6f1fb;white-space:nowrap}.bbba-ledger th,.bbba-ledger td{padding:10px 9px;border-bottom:1px solid #dce7f0;text-align:left;vertical-align:middle}.bbba-ledger .bbba-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.bbba-ledger .bbba-no{width:36px;text-align:center;color:#62798e}.bbba-customer{cursor:pointer;background:#fff}.bbba-customer:hover,.bbba-customer.expanded{background:#eef7fe}.bbba-toggle{border:0;background:none;color:#185991;font-weight:800;font-size:13px;text-align:left;cursor:pointer;padding:0}.bbba-name{min-width:155px}.bbba-expanded>td{padding:8px 12px 12px!important;background:#f5f9fd}.bbba-transactions-wrap{overflow-x:auto}.bbba-transactions{background:white;min-width:760px}.bbba-transactions th{background:#eaf2f8;font-size:11px}.bbba-transactions td{font-size:12px}.bbba-transactions tr.active{background:#e5f3ff}.bbba-transactions .bbba-detail{margin:2px 0;background:#fff}.bbba-transactions .bbba-secondary{white-space:nowrap}'+
+ '.bbba-location{padding:8px;border:1px solid #bcd0e2;border-radius:8px;background:white;color:#233b52}.bbba-ledger,.bbba-transactions{width:100%;border-collapse:separate;border-spacing:0;font-size:13px;color:#233b52}.bbba-ledger>thead>tr>th{position:sticky;top:0;z-index:2;background:#e6f1fb;white-space:nowrap}.bbba-ledger th,.bbba-ledger td{padding:10px 9px;border-bottom:1px solid #dce7f0;text-align:left;vertical-align:middle}.bbba-ledger .bbba-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.bbba-ledger .bbba-no{width:36px;text-align:center;color:#62798e}.bbba-customer{cursor:pointer;background:#fff}.bbba-customer:hover,.bbba-customer.expanded{background:#eef7fe}.bbba-toggle{border:0;background:none;color:#185991;font-weight:800;font-size:13px;text-align:left;cursor:pointer;padding:0}.bbba-name{min-width:155px}.bbba-expanded>td{padding:8px 12px 12px!important;background:#f5f9fd}.bbba-transactions-wrap{overflow-x:auto}.bbba-transactions{background:white;min-width:760px}.bbba-transactions th{background:#eaf2f8;font-size:11px}.bbba-transactions td{font-size:12px}.bbba-transactions tr.active{background:#e5f3ff}.bbba-transactions .bbba-detail{margin:2px 0;background:#fff} .bbba-transactions .bbba-secondary{white-space:nowrap}.bbba-consolidated-row{background:#eef7fe}.bbba-group-total{font-size:16px;color:#185991}.bbba-group-actions{display:flex;flex-wrap:wrap;gap:6px}.bbba-source-row{background:#f8fbfd}.bbba-source-row td{color:#526a80}'+
  '.bbba-muted{font-size:11px;color:#5f7489;line-height:1.55;display:block;overflow-wrap:anywhere}.bbba-detail{border:1px solid #d8e4ed;padding:12px;border-radius:9px;margin:14px 0}'+
  '.bbba-detail h3{margin:0;font-size:16px}.bbba-buttons{display:flex;gap:7px;margin:10px 0}.bbba-invoices{max-height:275px;overflow:auto;border:1px solid #dce7f0;border-radius:8px}'+
  '.bbba-invoice{display:flex;gap:12px;align-items:center;border-bottom:1px solid #edf1f6;padding:8px}.bbba-invoice-label{display:flex;align-items:center;gap:9px;flex:1}'+
