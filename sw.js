@@ -1,7 +1,7 @@
 /* BIG BROTHER Your Receivable real-function asset cache pilot V1.
    Scope restricted to this static GitHub Pages repository path.
    No interception of Supabase, authentication, financial RPC or writes. */
-const NAME='bb-ar-real-ui-v32-wallet-round', PREFIX=new URL('./',self.registration.scope).pathname;
+const NAME='bb-ar-real-ui-v33-grouped-ledger', PREFIX=new URL('./',self.registration.scope).pathname;
 const MAIN=['your-receivable-mobile.html','your-receivable.html','all-receivable-mobile.html','all-receivable-engine-mobile.html','legacy-google-v3.html','supabase-ar-adapter.js','receivable-smart-cache-v1.js','receivable-file-actions-v1.js'];
 // Pin new summary source to its actual version. An old canonical cache must not
 // shadow a new ?v=... A/R page on a phone or Android WebView.
@@ -66,6 +66,18 @@ self.addEventListener('fetch',event=>{
   event.respondWith((async()=>{
     const cache=await cachePromise;
     const saved=await cache.match(key);
+    // Online navigation and the Bank Assistant entry script must prefer fresh
+    // bytes; preserve the existing cached copy only as an offline fallback.
+    const freshEntry=/\/(?:index\.html|your-receivable(?:-mobile)?\.html|all-receivable(?:-engine)?-mobile\.html|ar-bank-assistant-v1\.js)$/.test(url.pathname);
+    if(freshEntry){
+      try{
+        const next=check?await refresh:await fetch(request,{cache:'no-store'});
+        if(next?.ok){
+          if(next.type==='basic'){await cache.put(canonical,next.clone());if(version)await cache.put(key,next.clone());}
+          return next;
+        }
+      }catch(_){}
+    }
     if(saved)return saved;
     // The exact revision isn't cached. Fetch it rather than returning the
     // previously cached revision. No Supabase/API requests are intercepted.
