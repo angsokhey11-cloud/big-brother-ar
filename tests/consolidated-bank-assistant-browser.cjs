@@ -13,7 +13,7 @@ async function main(){
     const base={customerId:'C1',customer:'Test Cafe',locationCode:'TEST-01',currency:'USD',invoiceCurrency:'USD',bankName:'ABA',usedAmount:0,exchangeRate:1};
     const rows=[{...base,transactionId:'TX1',receivedDate:'2026-12-18',remainingAmount:13,equivalentRemaining:13},{...base,transactionId:'TX2',receivedDate:'2026-12-19',remainingAmount:5,equivalentRemaining:5}];
     const invoices=[{customerId:'C1',currency:'USD',invoiceId:'I1',invoiceNo:'INV-1',invoiceDate:'2026-12-18',outstanding:10},{customerId:'C1',currency:'USD',invoiceId:'I2',invoiceNo:'INV-2',invoiceDate:'2026-12-19',outstanding:8},{customerId:'OTHER',currency:'USD',invoiceId:'OTHER',invoiceNo:'INV-OTHER',outstanding:18}];
-    window.calls=[];window.saved=!admin;window.failRefund=true;window.corrected=false;
+    window.calls=[];window.saved=!admin;window.failRefund=true;window.corrected=false;window.refundDate='2026-12-18';
     window.BBARAdapter={ensureSession:async()=>({user:{id:'synthetic-user'}}),rpc:async(name,args={})=>{
       window.calls.push({name,args});
       if(name==='bb_ar_bank_assistant_list_v1')return {success:true,balances:rows.map(x=>({...x,consolidationId:window.saved?group.groupId:''})),invoices,canSubmit:true,canApprove:admin,canRefund:admin,canConsolidate:admin};
@@ -22,7 +22,8 @@ async function main(){
       if(name==='bb_ar_consolidated_submit_v1')return {success:true,requestId:'ARR-TEST',sources:group.sources};
       if(name==='bb_customer_balance_refund_context_v1')return {salesmanStaffId:'TEST-SALE',salesmanName:'Test Salesman',locationCode:'TEST-01'};
       if(name==='bb_customer_balance_refund_save_v1'){if(window.failRefund){window.failRefund=false;throw Error('Synthetic lost response');}return {success:true,refundId:'CBR-TEST'};}
-      if(name==='bb_customer_balance_refund_history_v1')return [{refundId:'CBR-HISTORY',customer:'Test Cafe',locationCode:'TEST-01',date:'2026-12-19',amount:12,currency:'USD',status:window.corrected?'REVERSED':'AVAILABLE',reason:'Original refund',canReverse:!window.corrected,sources:[{transactionId:'TX1',amount:12}],reversalReason:window.corrected?'Recovered cash':''},{refundId:'CBR-SETTLED',customer:'Test Cafe',locationCode:'TEST-01',amount:5,currency:'USD',status:'USED',closeId:'DCC-TEST',canReverse:false}];
+      if(name==='bb_customer_balance_refund_history_v1')return [{refundId:'CBR-HISTORY',customer:'Test Cafe',locationCode:'TEST-01',date:window.refundDate,earliestDate:'2026-12-17',canEditDate:!window.corrected,dateEdits:window.refundDate==='2026-12-19'?[{oldDate:'2026-12-18',newDate:'2026-12-19',editedBy:'Admin',editedAt:'2026-12-19',reason:'Fix recorded date'}]:[],amount:12,currency:'USD',status:window.corrected?'REVERSED':'AVAILABLE',reason:'Original refund',canReverse:!window.corrected,sources:[{transactionId:'TX1',amount:12}],reversalReason:window.corrected?'Recovered cash':''},{refundId:'CBR-SETTLED',customer:'Test Cafe',locationCode:'TEST-01',amount:5,currency:'USD',status:'USED',closeId:'DCC-TEST',canReverse:false}];
+      if(name==='bb_customer_balance_refund_edit_date_v1'){window.refundDate=args.p_payload.refundDate;return {success:true,refundDate:window.refundDate};}
       if(name==='bb_customer_balance_refund_reverse_v1'){window.corrected=true;return {success:true,status:'REVERSED',refundId:'CBR-HISTORY'};}
       throw Error('Unexpected RPC: '+name);
     }};
@@ -78,15 +79,23 @@ async function main(){
     assert.equal(await page.evaluate(()=>sessionStorage.length),0);
     await page.getByRole('button',{name:'Refund History',exact:true}).click();
     panel=page.locator('.bbba-overlay').last();
-    assert.equal(await panel.getByRole('button',{name:'Correct unsettled refund'}).count(),1);
-    await panel.getByRole('button',{name:'Correct unsettled refund'}).click();
+    await panel.getByRole('button',{name:'Edit Refund Date',exact:true}).waitFor();
+    assert.equal(await panel.getByRole('button',{name:'Edit Refund Date',exact:true}).count(),1);
+    await panel.getByRole('button',{name:'Edit Refund Date',exact:true}).click();
+    await panel.getByLabel('New refund date').fill('2026-12-19');
+    await panel.getByPlaceholder('Date correction reason (required)').fill('Fix recorded date');
+    await panel.getByRole('button',{name:'Save Refund Date'}).click();
+    await panel.getByText(/Date edited:.*Fix recorded date/).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.calls.find(x=>x.name==='bb_customer_balance_refund_edit_date_v1').args.p_payload),{refundId:'CBR-HISTORY',refundDate:'2026-12-19',expectedDate:'2026-12-18',reason:'Fix recorded date'});
+    assert.equal(await panel.getByRole('button',{name:'Reverse unsettled refund'}).count(),1);
+    await panel.getByRole('button',{name:'Reverse unsettled refund'}).click();
     await panel.getByPlaceholder('Correction reason (required)').fill('Recovered cash');
-    await panel.getByRole('button',{name:'Confirm correction'}).click();
+    await panel.getByRole('button',{name:'Confirm full reversal'}).click();
     assert.equal(await page.evaluate(()=>window.calls.filter(x=>x.name==='bb_customer_balance_refund_reverse_v1').length),0);
     await panel.getByLabel(/I confirm no cash left/).check();
-    await panel.getByRole('button',{name:'Confirm correction'}).click();
+    await panel.getByRole('button',{name:'Confirm full reversal'}).click();
     await panel.getByText('CBR-HISTORY · $12.00 · REVERSED',{exact:true}).waitFor();
-    assert.equal(await panel.getByRole('button',{name:'Correct unsettled refund'}).count(),0);
+    assert.equal(await panel.getByRole('button',{name:'Reverse unsettled refund'}).count(),0);
     const correction=await page.evaluate(()=>window.calls.find(x=>x.name==='bb_customer_balance_refund_reverse_v1').args.p_payload);
     assert.deepEqual(correction,{refundId:'CBR-HISTORY',reason:'Recovered cash',cashRestoredConfirmed:true});
    }
