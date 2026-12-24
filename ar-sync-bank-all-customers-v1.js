@@ -111,7 +111,7 @@ function install(){
  '#bbARSyncBankBtn:hover:not(:disabled){background:#daebff}',
  '#bbARSyncBankBtn:disabled{cursor:progress;opacity:.7}',
  '#bbARBankSyncStatus{font-size:9px;font-weight:600;line-height:1.25;color:#667a90;white-space:normal;overflow-wrap:anywhere;text-align:center}',
- '@media(min-width:1251px){.filters:has(#bbARBankSyncControls){grid-template-columns:minmax(95px,1fr) minmax(145px,1.2fr) repeat(3,minmax(95px,1fr)) auto auto auto auto}}',
+ '@media(min-width:1251px){.filters:has(#bbARBankSyncControls){grid-template-columns:minmax(145px,1.2fr) repeat(3,minmax(95px,1fr)) auto auto auto auto auto}}',
  '@media(min-width:901px) and (max-width:1250px){.filters:has(#bbARBankSyncControls){grid-template-columns:repeat(4,minmax(0,1fr))}}',
  '@media(max-width:900px){.filters:has(#bbARBankSyncControls){grid-template-columns:repeat(2,minmax(0,1fr))}}',
  '@media(max-width:560px){.filters:has(#bbARBankSyncControls){grid-template-columns:1fr}}',

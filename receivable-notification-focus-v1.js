@@ -64,7 +64,7 @@
       stop();
       return; // No access, fully settled, or no longer outstanding.
     }
-    ['searchBox','customerFilter','locationFilter','currencyFilter',
+    ['customerFilter','locationFilter','currencyFilter',
       'arFromDateFilter','arToDateFilter','arMinAmountFilter','arMaxAmountFilter'
     ].forEach(function(key){var el=document.getElementById(key);if(el)el.value='';});
     var dateField=document.getElementById('arDateFieldFilter');

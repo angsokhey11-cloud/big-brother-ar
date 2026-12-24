@@ -13,7 +13,7 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#f4f7fb;fon
 </head>
 <body>
 <div id="boot">Loading Your Receivable…</div>
-<iframe id="arMobileFrame" data-src="your-receivable.html?embed=1&view=your&mobileSkin=1&v=20261220-grouped-ledger2" title="Your Receivable" allow="web-share"></iframe>
+<iframe id="arMobileFrame" data-src="your-receivable.html?embed=1&view=your&mobileSkin=1&v=20261224-customer-filter1" title="Your Receivable" allow="web-share"></iframe>
 <script>
 (function(){
 'use strict';
@@ -236,9 +236,8 @@ const HEADER_FILTER_CSS=`
   font-size:11px!important;
 }
 .filters.bb-mobile-filter-panel input{grid-column:1/-1!important}
-/* Compact rows: invoice/customer (2 fields), location/currency/status (3 fields) */
-.filters.bb-mobile-filter-panel #searchBox{grid-column:span 3!important;width:100%!important;min-width:0!important;font-size:10px!important}
-.filters.bb-mobile-filter-panel .bb-ar-customer-combo{grid-column:span 3!important;min-width:0!important;align-self:start!important}
+/* Full-width customer search, then location/currency/status on one row. */
+.filters.bb-mobile-filter-panel .bb-ar-customer-combo{grid-column:1/-1!important;min-width:0!important;align-self:start!important}
 .filters.bb-mobile-filter-panel .bb-ar-customer-combo #customerFilter{grid-column:auto!important;padding-right:32px!important;font-size:10px!important}
 .filters.bb-mobile-filter-panel .bb-ar-customer-combo #customerFilter[type="hidden"]{display:none!important}
 .filters.bb-mobile-filter-panel .bb-ar-customer-combo .bb-ar-customer-trigger{position:relative!important;inset:auto!important;top:auto!important;bottom:auto!important;left:auto!important;right:auto!important;width:100%!important;min-height:42px!important;height:42px!important;display:flex!important;align-items:center!important;justify-content:space-between!important;gap:6px!important;padding:8px 11px!important;border:1px solid #cbd6e3!important;border-radius:10px!important;background:#eef6ff!important;color:#17457a!important;font-size:11px!important;font-weight:850!important;text-align:left!important;z-index:3!important;white-space:nowrap!important}
@@ -246,7 +245,7 @@ const HEADER_FILTER_CSS=`
 .filters.bb-mobile-filter-panel .bb-ar-customer-arrow:not(.bb-ar-customer-trigger){top:0!important;bottom:auto!important;right:0!important;height:42px!important;min-height:42px!important;width:31px!important;z-index:3!important}
 .filters.bb-mobile-filter-panel #locationFilter,.filters.bb-mobile-filter-panel #currencyFilter,.filters.bb-mobile-filter-panel #statusFilter{grid-column:span 2!important;min-width:0!important;font-size:9px!important;padding:7px 5px!important;white-space:nowrap!important}
 /* The customer list opens DOWNWARD inside the drawer and may scroll; no overlap with the header. */
-.filters.bb-mobile-filter-panel .bb-ar-customer-menu{position:relative!important;inset:auto!important;top:auto!important;bottom:auto!important;left:auto!important;right:auto!important;max-height:none!important;min-width:0!important;width:calc(200% + 7px)!important;max-width:calc(100vw - 24px)!important;margin:7px 0 0 calc(-100% - 7px)!important;z-index:10!important;padding:4px!important;box-sizing:border-box!important}
+.filters.bb-mobile-filter-panel .bb-ar-customer-menu{position:relative!important;inset:auto!important;top:auto!important;bottom:auto!important;left:auto!important;right:auto!important;max-height:none!important;min-width:0!important;width:100%!important;max-width:100%!important;margin:7px 0 0!important;z-index:10!important;padding:4px!important;box-sizing:border-box!important}
 .filters.bb-mobile-filter-panel .bb-ar-menu-search{width:100%!important;min-height:38px!important;font-size:12px!important;grid-column:auto!important}
 .filters.bb-mobile-filter-panel .bb-ar-customer-list{max-height:min(255px,34dvh)!important;overflow-y:auto!important}
 .filters.bb-mobile-filter-panel .bb-ar-customer-list.bb-ar-five-customers{min-height:min(225px,34dvh)!important}
@@ -324,7 +323,6 @@ const HEADER_FILTER_CSS=`
   .bb-mobile-actionbar .btn,.bb-filter-toggle,.bb-refresh-btn{font-size:8.2px!important;padding:5px 4px!important}
   .filters.bb-mobile-filter-panel{grid-template-columns:repeat(6,minmax(0,1fr))!important;column-gap:5px!important}
   .filters.bb-mobile-filter-panel #locationFilter,.filters.bb-mobile-filter-panel #currencyFilter,.filters.bb-mobile-filter-panel #statusFilter{font-size:8px!important}
-  .filters.bb-mobile-filter-panel .bb-ar-customer-menu{width:calc(200% + 5px)!important;margin-left:calc(-100% - 5px)!important}
 }
 `;
 
@@ -559,7 +557,7 @@ function wireSummaryMoreFunction(doc,win){
 }
 
 function activeFilterCount(doc){
-  const others=['searchBox','locationFilter','currencyFilter','statusFilter',
+  const others=['locationFilter','currencyFilter','statusFilter',
     'arFromDateFilter','arToDateFilter','arMinAmountFilter','arMaxAmountFilter']
     .map(id=>doc.getElementById(id))
     .filter(el=>el&&String(el.value||'').trim()).length;
@@ -606,7 +604,7 @@ function buildFilterUI(doc,win){
 
   const head=doc.createElement('div');
   head.className='bb-filter-head';
-  head.innerHTML='<div><strong>Filters</strong><br><span>Invoice · Customer · Date · Amount · Location</span></div><button type="button" class="bb-filter-close" aria-label="Close filters">×</button>';
+  head.innerHTML='<div><strong>Filters</strong><br><span>Customer · Date · Amount · Location · Currency · Status</span></div><button type="button" class="bb-filter-close" aria-label="Close filters">×</button>';
   filters.prepend(head);
 
   const clear=doc.createElement('button');
@@ -649,13 +647,12 @@ function buildFilterUI(doc,win){
     });
   });
 
-  ['searchBox','customerFilter'].forEach(id=>{
+  ['customerFilter'].forEach(id=>{
     const el=doc.getElementById(id);
     if(!el)return;
     el.addEventListener('input',syncFilterButton);
     el.addEventListener('change',()=>{
       syncFilterButton();
-      if(id==='searchBox')setTimeout(closeFilters,120);
     });
     el.addEventListener('keydown',event=>{
       if(event.key==='Enter'){
@@ -675,7 +672,7 @@ function buildFilterUI(doc,win){
   });
 
   clear.addEventListener('click',()=>{
-    ['searchBox','customerFilter','locationFilter','currencyFilter','statusFilter',
+    ['customerFilter','locationFilter','currencyFilter','statusFilter',
       'arFromDateFilter','arToDateFilter','arMinAmountFilter','arMaxAmountFilter'].forEach(id=>{
       const el=doc.getElementById(id);
       if(el)el.value='';

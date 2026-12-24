@@ -11,7 +11,7 @@
 :root{--bg:#f4f7fb;--card:#fff;--line:#dfe6ef;--text:#17304f;--muted:#6d7d91;--blue:#1f5fbf;--blue2:#174b98;--green:#198754;--red:#c93c46;--amber:#b67a00;--shadow:0 10px 28px rgba(20,48,82,.08)}
 *{box-sizing:border-box}html,body{margin:0;min-height:100%;font-family:Arial,Helvetica,sans-serif;background:var(--bg);color:var(--text)}
 body{padding:20px}.wrap{max-width:1500px;margin:0 auto}.topbar{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:18px}.topbar h1{margin:0 0 5px;font-size:28px}.subtitle{margin:0;color:var(--muted)}.userbox{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}.pill{padding:8px 12px;border:1px solid #c9d8ec;border-radius:999px;background:#edf5ff;color:#245da8;font-size:12px;font-weight:700}.logout{border:1px solid #cfd8e4;background:#fff;color:#4e6076;border-radius:9px;padding:8px 12px;cursor:pointer;font-weight:700}.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin-bottom:16px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:15px;box-shadow:var(--shadow)}.card small{display:block;color:var(--muted);font-weight:700;margin-bottom:7px}.card strong{font-size:24px}.card.red strong{color:var(--red)}.currency-totals{display:flex;flex-direction:column;gap:5px}.currency-line{display:flex;align-items:baseline;justify-content:space-between;gap:10px}.currency-line .ccy{font-size:11px;font-weight:800;color:var(--muted);letter-spacing:.45px}.currency-line .amt{font-size:21px;font-weight:800;color:var(--text);white-space:nowrap}.card.red .currency-line .amt{color:var(--red)}
-.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);overflow:hidden}.filters{padding:14px;display:grid;grid-template-columns:1fr 1.2fr 1fr 1fr 1fr auto auto auto;gap:10px;border-bottom:1px solid var(--line)}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);overflow:hidden}.filters{padding:14px;display:grid;grid-template-columns:minmax(145px,1.2fr) repeat(3,minmax(95px,1fr)) auto auto auto;gap:10px;border-bottom:1px solid var(--line)}
 .ar-range-collapse{border-bottom:1px solid var(--line);background:#fafcff}
 .ar-range-collapse>.ar-range-summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;padding:12px 14px;color:#244f7b;font-size:13px;font-weight:800;user-select:none}
 .ar-range-collapse>.ar-range-summary::-webkit-details-marker{display:none}
@@ -108,7 +108,6 @@ input,select,textarea{width:100%;border:1px solid #cbd6e3;border-radius:9px;padd
   <div class="panel">
     <div class="view-banner" id="viewBanner">Secure Credit receivable access.</div>
     <div class="filters">
-      <input id="searchBox" placeholder="Search invoice no." oninput="filterChanged()">
       <input id="customerFilter" type="search" name="bb_ar_customer_lookup" placeholder="Filter customer name" autocomplete="off" autocapitalize="none" spellcheck="false" data-form-type="other" data-lpignore="true" data-1p-ignore="true" readonly onfocus="this.removeAttribute('readonly')" onpointerdown="this.removeAttribute('readonly')" oninput="filterChanged()">
       <select id="locationFilter" onchange="filterChanged()"><option value="">All permitted locations</option></select>
       <select id="currencyFilter" onchange="filterChanged()"><option value="">All currencies</option><option value="USD">USD ($)</option><option value="KHR">KHR (៛)</option></select>
@@ -624,9 +623,9 @@ function clearARRangeFilters(){
 
 function filterChanged(){selectedInvoices.clear();renderRows()}
 function renderRows(){
-  const q=normSearch($('searchBox').value),customerQ=normSearch($('customerFilter').value),loc=$('locationFilter').value.trim().toLowerCase(),ccy=$('currencyFilter').value.trim().toUpperCase(),stat=$('statusFilter').value;
+  const customerQ=normSearch($('customerFilter').value),loc=$('locationFilter').value.trim().toLowerCase(),ccy=$('currencyFilter').value.trim().toUpperCase(),stat=$('statusFilter').value;
   const limits=arActiveRangeFilters();
-  visibleRows=sortReceivablesOldestFirst(rows.filter(r=>{const rowCcy=String(r.currency||'USD').toUpperCase();if(q&&!normSearch(r.invoiceNo).includes(q))return false;if(customerQ&&!normSearch(r.customer).includes(customerQ))return false;if(loc&&String(r.locationCode).toLowerCase()!==loc)return false;if(ccy&&rowCcy!==ccy)return false;if(stat&&r.arStatus!==stat)return false;if(!arRangeMatch(r,limits))return false;return true}));
+  visibleRows=sortReceivablesOldestFirst(rows.filter(r=>{const rowCcy=String(r.currency||'USD').toUpperCase();if(customerQ&&!normSearch(r.customer).includes(customerQ))return false;if(loc&&String(r.locationCode).toLowerCase()!==loc)return false;if(ccy&&rowCcy!==ccy)return false;if(stat&&r.arStatus!==stat)return false;if(!arRangeMatch(r,limits))return false;return true}));
   const totals={USD:{out:0,over:0},KHR:{out:0,over:0}};const customers=new Set();
   visibleRows.forEach(r=>{const c=String(r.currency||'USD').toUpperCase()==='KHR'?'KHR':'USD';totals[c].out+=num(r.outstanding);if(r.arStatus==='Overdue')totals[c].over+=num(r.outstanding);if(r.customer)customers.add(r.customer.toLowerCase())});
   $('sumOutstandingUSD').textContent=money(totals.USD.out,'USD');$('sumOutstandingKHR').textContent=money(totals.KHR.out,'KHR');
@@ -1386,9 +1385,9 @@ function toggleBankFields(){
 // V3.12 — DD/MM/YYYY invoice date + oldest-to-newest receivable order
 // V3.11 — Salesman Request -> Admin Clear workflow
 function renderRows(){
-  const q=normSearch($('searchBox').value),customerQ=normSearch($('customerFilter').value),loc=$('locationFilter').value.trim().toLowerCase(),ccy=$('currencyFilter').value.trim().toUpperCase(),stat=$('statusFilter').value;
+  const customerQ=normSearch($('customerFilter').value),loc=$('locationFilter').value.trim().toLowerCase(),ccy=$('currencyFilter').value.trim().toUpperCase(),stat=$('statusFilter').value;
   const limits=arActiveRangeFilters();
-  visibleRows=sortReceivablesOldestFirst(rows.filter(r=>{const rowCcy=String(r.currency||'USD').toUpperCase();if(q&&!normSearch(r.invoiceNo).includes(q))return false;if(customerQ&&!normSearch(r.customer).includes(customerQ))return false;if(loc&&String(r.locationCode).toLowerCase()!==loc)return false;if(ccy&&rowCcy!==ccy)return false;if(stat&&r.arStatus!==stat)return false;if(!arRangeMatch(r,limits))return false;return true}));
+  visibleRows=sortReceivablesOldestFirst(rows.filter(r=>{const rowCcy=String(r.currency||'USD').toUpperCase();if(customerQ&&!normSearch(r.customer).includes(customerQ))return false;if(loc&&String(r.locationCode).toLowerCase()!==loc)return false;if(ccy&&rowCcy!==ccy)return false;if(stat&&r.arStatus!==stat)return false;if(!arRangeMatch(r,limits))return false;return true}));
   const totals={USD:{out:0,over:0},KHR:{out:0,over:0}};const customers=new Set();
   visibleRows.forEach(r=>{const c=String(r.currency||'USD').toUpperCase()==='KHR'?'KHR':'USD';totals[c].out+=num(r.outstanding);if(r.arStatus==='Overdue')totals[c].over+=num(r.outstanding);if(r.customer)customers.add(r.customer.toLowerCase())});
   $('sumOutstandingUSD').textContent=money(totals.USD.out,'USD');$('sumOutstandingKHR').textContent=money(totals.KHR.out,'KHR');$('sumOverdueUSD').textContent=money(totals.USD.over,'USD');$('sumOverdueKHR').textContent=money(totals.KHR.over,'KHR');$('sumInvoices').textContent=visibleRows.length;$('sumCustomers').textContent=customers.size;$('rowCount').textContent=`${visibleRows.length} record${visibleRows.length===1?'':'s'}`;
