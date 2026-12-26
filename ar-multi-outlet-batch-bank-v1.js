@@ -134,103 +134,41 @@ async function render(force=false){
  target.replaceChildren();
  const heading=document.createElement('strong');
  heading.textContent='Shared Payer · '+ids.length+' Outlets · One Bank Receipt';target.append(heading);
- note(target,'A combined receipt can clear multiple outlets after the Admin approves each outlet’s bank share. The actual bank transaction is registered only once.');
+ const rpc=window.BBARAdapter.rpc;
+ note(target,'Use one shared group receipt or an approved allocation across all selected outlets.');
  refreshControl(target);
- const loading=document.createElement('div');loading.textContent='Checking registered balances for '+ids.length+' customers…';
- loading.style.cssText='font-size:12px;color:#64758a;margin-top:6px';target.append(loading);
- let results;
- try{
-  results=await Promise.all(ids.map(id=>liveBalance(id,force)));
- }catch(e){
-  if(current!==ticket)return;
-  loading.textContent='Could not load linked bank balances: '+(e?.message||String(e));
-  loading.style.color='#a42e2e';return;
+ let ws;
+ try{ws=(await rpc('bb_smart_ar',{p:{op:'list'}})).wallets}catch(e){note(target,e.message,true);return}
+ if(current!==ticket||!modalOpen())return;
+ const seen=new Set();
+ for(const w of ws){
+ if(seen.has(w.tid))continue;
+ const parts=ws.filter(v=>v.tid===w.tid);
+ if(!ids.every(id=>parts.some(v=>v.members.includes(id))))continue;
+ seen.add(w.tid);
+ const cross=w.cur!==contextAtStart.currency;
+ const line=document.createElement('div'),rate=document.createElement('input'),quote=document.createElement('div'),use=document.createElement('button');
+ line.style.cssText='margin:9px 0;padding:10px;border:1px solid #cddde8;border-radius:8px';
+ line.textContent=receivedLabel({received_date:w.day})+' · '+w.kind+' · '+money(parts.reduce((n,x)=>n+x.balance,0),w.cur)+' · '+w.tid;
+ rate.type='number';rate.step='any';rate.placeholder='KHR per USD';rate.value=w.fx>1?w.fx:'';rate.disabled=w.fx>1;
+ use.type='button';use.textContent=cross?'Convert and use':'Use receipt';
+ function refresh(){
+ const r=cross?+rate.value:1,convert=n=>!cross?n:w.cur==='KHR'?n*r:n/r;
+ const enough=(!cross||r>1)&&parts.every(v=>convert(v.members.reduce((n,id)=>n+(contextAtStart.needed.get(id)||0),0))<=v.balance+1e-8);
+ quote.textContent=enough?'Debit '+money(convert(contextAtStart.total),w.cur):cross&&!(r>1)?'Enter the rate to preview':'Insufficient balance or outlet allocation';
+ use.disabled=!enough;
+ if(document.getElementById('batchTransactionId').value===w.tid)document.getElementById('batchTransactionId').value='';
  }
- if(current!==ticket||!modalOpen()||document.getElementById('batchMethod')?.value!=='Bank')return;
- if(key!==context().customerIds.join('|')+'|'+context().rows.map(x=>x.invoiceId).join('|'))return;
- loading.remove();
- const rowsByTransaction=new Map();
- for(let i=0;i<ids.length;i++){
-  for(const row of results[i]){
-   if(String(row.currency||'').toUpperCase()!==contextAtStart.currency||
-      String(row.invoice_currency||row.currency||'').toUpperCase()!==contextAtStart.currency||
-      Number(row.remaining_amount||0)<=0)continue;
-   const tx=clean(row.transaction_id).toUpperCase();if(!tx)continue;
-   if(!rowsByTransaction.has(tx))rowsByTransaction.set(tx,new Map());
-   rowsByTransaction.get(tx).set(ids[i],row);
-  }
+ rate.oninput=refresh;refresh();
+ use.onclick=()=>{
+ const tx=document.getElementById('batchTransactionId');tx.value=w.tid;tx.dataset.walletRate=cross?rate.value:'1';tx.dataset.walletTx=w.tid;
+ document.getElementById('batchBank').value=w.bank||'';
+ document.getElementById('batchDate').value=w.day;
+ quote.textContent='Selected · '+money(contextAtStart.total,contextAtStart.currency)+' · '+w.tid;
+ };
+ if(cross)line.append(rate);line.append(quote,use);target.append(line);
  }
- const shared=[...rowsByTransaction.entries()].filter(([tx,perCustomer])=>
-    ids.every(id=>perCustomer.has(id)&&Number(perCustomer.get(id).remaining_amount)+0.00001>=Number(contextAtStart.needed.get(id)||0))
- );
- if(shared.length){
-  note(target,'Approved, available bank receipts covering every selected outlet:');
-  shared.sort((a,b)=>String(a[1].values().next().value?.received_date||'').localeCompare(String(b[1].values().next().value?.received_date||'')));
-  for(const [tx,perCustomer] of shared){
-   const line=document.createElement('div');line.style.cssText='margin:8px 0;padding:9px;border:1px solid #d8e5ef;border-radius:9px';
-   const use=document.createElement('button');use.type='button';use.textContent='Use '+tx;
-   use.style.cssText='margin-right:9px;background:#1769b5;color:white;border:0;border-radius:7px;padding:9px 12px;font-weight:800;cursor:pointer';
-   use.onclick=()=>{
-    document.getElementById('batchTransactionId').value=tx;
-    const meta=receiptMeta([...perCustomer.values()]);
-    const bankField=document.getElementById('batchBank');
-    if(bankField)bankField.value=meta.bank;
-    const dateField=document.getElementById('batchDate');
-    if(dateField&&meta.date)dateField.value=meta.date;
-    note(line,'Selected registered receipt '+tx+
-      (meta.date?' · Received '+receivedLabel({received_date:meta.date}):' · Received date missing; confirm manually')+
-      (meta.bank?' · Bank '+meta.bank:' · Receiving Bank not recorded; enter it manually')+
-      (meta.dateMismatch||meta.bankMismatch?' · Outlet receipt metadata differs; verify against Bank Register.':'')+
-      '. The server will verify each outlet share.');
-   };line.append(use);
-   const amountText=document.createElement('div');amountText.style.cssText='font-size:12px;color:#526d84;margin-top:6px';
-   amountText.textContent=ids.map(id=>{
-     const customer=contextAtStart.rows.find(x=>clean(x.customerId)===id);
-     return (customer?.customer||id)+': '+money(perCustomer.get(id).remaining_amount,contextAtStart.currency)+
-       ' available; '+money(contextAtStart.needed.get(id),contextAtStart.currency)+' selected';
-   }).join(' · ');
-   line.append(amountText);
-   const metaLine=document.createElement('div');
-   metaLine.style.cssText='font-size:11px;color:#55738c;margin-top:5px;overflow-wrap:anywhere';
-   metaLine.textContent=receiptSummary(perCustomer.values().next().value);
-   line.append(metaLine);target.append(line);
-  }
- }else{
-  note(target,'Registered money is available for one or more outlets, but no single receipt has enough approved balance for ALL selected outlets. Allocate the bank receipt in Bank History. Balances refresh when you return.',true);
-  const entries=[...rowsByTransaction.entries()].map(([tx,perCustomer])=>({
-   tx,perCustomer,maximum:Math.max(...[...perCustomer.values()].map(x=>Number(x.remaining_amount)||0))
-  })).sort((a,b)=>b.maximum-a.maximum);
-  if(!entries.length)target.append(bankLink('','Open Bank History to review existing receipts'));
-  for(const item of entries.slice(0,5)){
-   const row=document.createElement('div');row.style.cssText='margin:5px 0;font-size:12px;color:#5d7088';
-   row.append(bankLink(item.tx,'Allocate Outlets · '+item.tx));
-   const text=document.createElement('span');
-   text.textContent=' Registered balance '+money(item.maximum,contextAtStart.currency);
-   row.append(text);
-   const metaLine=document.createElement('div');
-   metaLine.style.cssText='font-size:11px;color:#55738c;line-height:1.5;margin:3px 0 5px';
-   metaLine.textContent=receiptSummary(item.perCustomer.values().next().value);
-   row.append(metaLine);target.append(row);
-   // Suggest amounts without approving them. Leave unspent funds with the original outlet.
-   if(item.perCustomer.size===1){
-    const anchorId=[...item.perCustomer.keys()][0],bankRow=item.perCustomer.get(anchorId);
-    const notAnchor=ids.filter(x=>x!==anchorId);
-    const untouched=Number(bankRow.original_amount||0)-Number(bankRow.remaining_amount||0);
-    const shareOutside=notAnchor.reduce((sum,id)=>sum+Number(contextAtStart.needed.get(id)||0),0);
-    const anchorShare=Number(bankRow.original_amount||0)-shareOutside;
-    if(untouched<0.00001&&anchorShare+0.00001>=Number(contextAtStart.needed.get(anchorId)||0)){
-     const example=document.createElement('div');
-     example.style.cssText='font-size:11px;margin:3px 0 9px 10px;color:#55728b;line-height:1.6';
-     example.textContent='Suggested split: '+[...notAnchor.map(id=>{
-       const customer=contextAtStart.rows.find(x=>clean(x.customerId)===id);
-       return (customer?.customer||id)+' '+money(contextAtStart.needed.get(id),contextAtStart.currency);
-     }), (contextAtStart.rows.find(x=>clean(x.customerId)===anchorId)?.customer||anchorId)+' '+money(anchorShare,contextAtStart.currency)].join(' · ')+
-       '. Review and approve the amounts in Bank History.';
-     row.append(example);
-    }
-   }
-  }
- }
+ if(!seen.size)note(target,'No receipt covers every selected outlet. Check group membership or approved allocations.');
 }
 function updateLocalBulkBalances(customerId,rows){
  try{
@@ -265,6 +203,13 @@ function install(){
     const d=params?.action==='arBatchPayment'&&params.paymentData?
       (()=>{try{return JSON.parse(params.paymentData)}catch{return null}})():null;
     const ids=d&&d.paymentMethod==='Bank'?[...new Set(rowsSelected().map(x=>clean(x.customerId)).filter(Boolean))]:[];
+    if(ids.length>1){
+      const tx=document.getElementById('batchTransactionId');
+      if(tx.dataset.walletTx===d.transactionId){
+       d.exchangeRate=Number(tx.dataset.walletRate);
+       params.paymentData=JSON.stringify(d);
+      }
+    }
     const result=await post.apply(this,arguments);
     if(result?.success===true&&ids.length>1&&d?.transactionId){
       void (async()=>{

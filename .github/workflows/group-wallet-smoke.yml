@@ -18,9 +18,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: angsokhey11-cloud/big-brother-customers-editor
-          ref: 43373daab82533a0c59888500bae33e2ebf1eb02
+          ref: a2269f9c8bf1c6d2184ca068e9705d55955033ca
           path: customers-editor
           persist-credentials: false
       - run: python -m pip install playwright==1.56.0
       - run: python tests/group-wallet-smoke.py
       - run: node tests/receivable-excel-dates.test.cjs
+      - run: node tests/smart-match.cjs
