@@ -1,5 +1,5 @@
 (function(){
-let selectedSingle=null;
+let selectedSingle=null,selectedBatch=null;
 function protectTransactionIdFields(){
  // The actual Admin status comes from the authenticated A/R access profile.
  // Read-only is fail-closed while the profile loads; Supabase also guards writes.
@@ -213,39 +213,79 @@ function showWallet(){
    });
  }
 }
+function currentBatchWalletRows(){
+ return typeof selectedPaymentRows==='function'?selectedPaymentRows():[];
+}
+function batchWalletKey(rows){return rows.map(r=>String(r.invoiceId)).sort().join('|');}
+function batchWalletTotal(rows){
+ const scale=String(rows[0]?.currency||'USD').toUpperCase()==='KHR'?1:100;
+ return Math.round(rows.reduce((sum,r)=>sum+Number(r.outstanding||0),0)*scale)/scale;
+}
+function clearBatchWalletSelection(){
+ selectedBatch=null;
+ document.getElementById('bbARBatchWalletFx')?.remove();
+}
+function batchWalletQuote(){
+ if(!selectedBatch)return null;
+ const rate=document.getElementById('bbARBatchWalletRate')?.value??selectedBatch.rate;
+ return walletQuote(selectedBatch.row,selectedBatch.invoiceCurrency,Math.round(Number(rate)*1e6)/1e6,batchWalletTotal(currentBatchWalletRows()));
+}
+function renderBatchWalletQuote(){
+ const out=document.getElementById('bbARBatchWalletQuote'),q=batchWalletQuote();
+ if(!out||!q)return;
+ if(!q.rateValid){out.textContent='Enter the actual payment exchange rate (1 USD = KHR).';out.style.color='#b42318';return;}
+ const total=batchWalletTotal(currentBatchWalletRows());
+ out.textContent='Selected outstanding: '+walletMoney(total,q.inv)+' · Available equivalent: '+walletMoney(q.max,q.inv)+' · Wallet debit: '+walletMoney(q.debit,q.bank)+' · Remaining before rounding: '+walletMoney(Math.max(0,q.remaining-q.debit),q.bank)+(q.valid&&q.roundingCandidate>0?' · Small balance: closes to zero on save if eligible (shared receipt safeguards apply).':'')+(q.valid?'':' · Insufficient balance: reduce the selected invoices, or choose a different receipt.');
+ out.style.color=q.valid?'#146c43':'#b42318';
+}
+function selectBatchWallet(panel,row,selected,currency){
+ clearBatchWalletSelection();
+ selectedBatch={transactionId:String(row.transaction_id),rate:Number(row.approved_exchange_rate||1),customerId:String(selected[0].customerId),invoiceCurrency:currency,key:batchWalletKey(selected),row};
+ const feedback=applyRegisteredBankDetails(row,'batchTransactionId','batchBank','batchDate');
+ appendBankSelectionNote(panel,feedback);
+ const box=document.createElement('div');box.id='bbARBatchWalletFx';
+ box.style.cssText='padding:10px;margin:8px 0;border:1px solid #b5c7dc;border-radius:8px;background:#f4f8fc';
+ const q=walletQuote(row,currency,selectedBatch.rate,batchWalletTotal(selected));
+ if(q.cross){
+  const label=document.createElement('label');label.htmlFor='bbARBatchWalletRate';label.textContent='Payment Exchange Rate · 1 USD = KHR';
+  const input=document.createElement('input');input.id='bbARBatchWalletRate';input.type='number';input.min='1.000001';input.step='any';input.inputMode='decimal';input.placeholder='Enter actual payment rate';
+  if(q.approved>1){input.value=String(q.approved);input.readOnly=true;label.textContent+=' (approved rate)';}
+  input.addEventListener('input',renderBatchWalletQuote);
+  box.append(label,input);
+ }
+ const out=document.createElement('div');out.id='bbARBatchWalletQuote';out.style.cssText='margin-top:6px;font-size:12px;font-weight:700;overflow-wrap:anywhere';box.append(out);
+ panel.append(box);renderBatchWalletQuote();
+}
 function showBatchWallet(){
  protectTransactionIdFields();
  const bank=document.getElementById('batchBankFields');if(!bank)return;
  let box=document.getElementById('bbWalletBatch');
  if(!box){box=document.createElement('div');box.id='bbWalletBatch';bank.append(box);}
- if(document.getElementById('batchMethod')?.value!=='Bank'){box.textContent='';return;}
- const selected=typeof selectedPaymentRows==='function'?selectedPaymentRows():[];
+ if(selectedBatch){
+  const tx=document.getElementById('batchTransactionId');
+  // A refreshed wallet must be explicitly selected again, never submit a stale quote.
+  if(tx&&String(tx.value).trim()===selectedBatch.transactionId)tx.value='';
+ }
+ clearBatchWalletSelection();box.replaceChildren();
+ if(document.getElementById('batchMethod')?.value!=='Bank')return;
+ const selected=currentBatchWalletRows();
  const ids=[...new Set(selected.map(r=>String(r.customerId||'')))];
  if(ids.length!==1||!ids[0]){box.textContent='Registered balances require invoices from one customer.';return;}
- const currency=String(selected[0]?.currency||'USD');
+ const currency=String(selected[0]?.currency||'USD').toUpperCase();
  const rows=bankSnapshot(ids[0]);
  if(rows===null){box.textContent='Bank balance not synced. Press Refresh Bank Balance.';addBankRefreshButton(box,ids[0],showBatchWallet);return;}
- {
-  box.replaceChildren();
-  addBankRefreshButton(box,ids[0],showBatchWallet);
-  const valid=(Array.isArray(rows)?rows:[]).filter(x=>x.invoice_currency===currency&&x.currency===currency&&Number(x.remaining_amount)>0);
-  if(!valid.length){box.textContent='No available registered bank balance for these invoices. Staff should ask Admin to register a new transfer.';return;}
-  const title=document.createElement('strong');title.textContent='Available Registered Bank Balance (optional)';box.append(title);
-  const hint=document.createElement('div');hint.textContent='Optional: select Use for a related registered balance. Only Admin can enter a new Transaction ID.';hint.style.cssText='font-size:12px;color:#61768c;margin-top:5px';box.append(hint);
-  valid.forEach(x=>{
-   const row=document.createElement('div');row.style.margin='8px 0';
-   const button=document.createElement('button');button.type='button';
-   button.textContent='Use '+x.transaction_id+' — remaining '+x.remaining_amount+' '+x.currency;
-   button.onclick=()=>{
-    const feedback=applyRegisteredBankDetails(x,'batchTransactionId','batchBank','batchDate');
-    appendBankSelectionNote(box,feedback);
-    if(typeof selectedPaymentRows==='function'){
-     const total=selectedPaymentRows().reduce((s,r)=>s+Number(r.outstanding||0),0);
-     if(total>Number(x.equivalent_remaining))alert('This registered balance is insufficient for the selected batch. Choose fewer invoices or another transaction.');
-    }
-   };row.append(button);appendRegisteredBankDetails(row,x);box.append(row);
-  });
- }
+ addBankRefreshButton(box,ids[0],showBatchWallet);
+ const valid=(Array.isArray(rows)?rows:[]).filter(x=>['USD','KHR'].includes(String(x.currency||'').toUpperCase())&&Number(x.remaining_amount)>0);
+ if(!valid.length){const msg=document.createElement('div');msg.textContent='No available registered bank balance for these invoices. Refresh to check the live wallet.';box.append(msg);return;}
+ const title=document.createElement('strong');title.textContent='Available Registered Bank Balance (optional)';box.append(title);
+ const hint=document.createElement('div');hint.textContent='Select the registered receipt for these invoices. The whole selected total must be covered. Only Admin can enter a new Transaction ID.';hint.style.cssText='font-size:12px;color:#61768c;margin-top:5px';box.append(hint);
+ valid.forEach(x=>{
+  const row=document.createElement('div');row.style.margin='8px 0';
+  const button=document.createElement('button');button.type='button';button.textContent='Use '+x.transaction_id+' — remaining '+x.remaining_amount+' '+x.currency;
+  if(String(x.currency).toUpperCase()!==currency)button.textContent+=' · Convert to '+currency;
+  button.onclick=()=>selectBatchWallet(box,x,selected,currency);
+  row.append(button);appendRegisteredBankDetails(row,x);box.append(row);
+ });
 }
 function install(){
  protectTransactionIdFields();
@@ -268,6 +308,20 @@ function install(){
     d.exchangeRate=Number(rate);params={...params,paymentData:JSON.stringify(d)};
    }
   }
+  if(params?.action==='arBatchPayment'&&params.paymentData){
+   const d=JSON.parse(params.paymentData);
+   if(d.paymentMethod==='Bank'&&selectedBatch){
+    if(String(d.transactionId)!==selectedBatch.transactionId)throw Error('Select the registered receipt again.');
+    const current=currentBatchWalletRows();
+    if(String(d.customerId)!==selectedBatch.customerId||batchWalletKey(current)!==selectedBatch.key||!Array.isArray(d.invoiceIds)||d.invoiceIds.map(String).sort().join('|')!==selectedBatch.key)throw Error('Invoice selection changed. Reopen Batch Payment and select the receipt again.');
+    const rate=document.getElementById('bbARBatchWalletRate')?.value??selectedBatch.rate;
+    const actualRate=Math.round(Number(rate)*1e6)/1e6;
+    const quote=walletQuote(selectedBatch.row,selectedBatch.invoiceCurrency,actualRate,batchWalletTotal(current));
+    if(!quote.rateValid)throw Error('Enter the actual Payment Exchange Rate before saving.');
+    if(!quote.valid)throw Error('Registered bank balance is insufficient for the full selected batch. Choose fewer invoices or another receipt.');
+    d.exchangeRate=actualRate;params={...params,paymentData:JSON.stringify(d)};
+   }
+  }
   const receiving=['arPayment','arBatchPayment'].includes(params?.action);
   const data=receiving&&params.paymentData?(()=>{try{return JSON.parse(params.paymentData);}catch(_){return null;}})():null;
   const batchCustomer=params?.action==='arBatchPayment'&&typeof selectedPaymentRows==='function'
@@ -287,6 +341,7 @@ function install(){
  const oldBatch=window.openBatchPayment;
  if(typeof oldBatch==='function')window.openBatchPayment=function(...args){const result=oldBatch.apply(this,args);showBatchWallet();return result;};
  document.getElementById('batchMethod')?.addEventListener('change',showBatchWallet);
+ document.getElementById('batchTransactionId')?.addEventListener('input',()=>{if(selectedBatch&&String(document.getElementById('batchTransactionId').value).trim()!==selectedBatch.transactionId)clearBatchWalletSelection();});
  const oldReview=window.openRequestReview;
  if(typeof oldReview==='function')window.openRequestReview=async function(...args){
   protectTransactionIdFields();

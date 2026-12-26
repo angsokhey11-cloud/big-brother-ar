@@ -12,3 +12,25 @@ assert.equal(q({currency:'KHR',remaining_amount:89000,approved_exchange_rate:1},
 assert.ok(src.includes('d.exchangeRate=Number(rate)'));
 assert.ok(!src.includes('x.invoice_currency===item.currency'));
 console.log('PASS: both FX directions, manual rate required, approved rate retained, insufficient funds blocked');
+
+(async()=>{
+ const invoiceRows=[{invoiceId:'INV-ID-1',customerId:'CUS-TEST',currency:'USD',outstanding:13.50},{invoiceId:'INV-ID-2',customerId:'CUS-TEST',currency:'USD',outstanding:45.30}];
+ const input={value:'4060'};
+ let sent=[];
+ const window={apiPost:async p=>{sent.push(JSON.parse(p.paymentData));return {success:false}}};
+ const document={readyState:'complete',getElementById:id=>id==='bbARBatchWalletRate'?input:null};
+ const sandbox={window,document,selectedPaymentRows:()=>invoiceRows,console};
+ vm.runInNewContext(src.replace("if(document.readyState==='loading')","window.setTestBatch=v=>{selectedBatch=v;};\nif(document.readyState==='loading')"),sandbox);
+ const wallet={transactionId:'RECEIPT',customerId:'CUS-TEST',invoiceCurrency:'USD',key:'INV-ID-1|INV-ID-2',rate:1,row:{currency:'KHR',remaining_amount:1483000,approved_exchange_rate:1}};
+ window.setTestBatch(wallet);
+ const p={action:'arBatchPayment',paymentData:JSON.stringify({invoiceIds:['INV-ID-1','INV-ID-2'],paymentMethod:'Bank',customerId:'CUS-TEST',transactionId:'RECEIPT'})};
+ await window.apiPost(p);
+ assert.equal(sent[0].exchangeRate,4060);
+ input.value='';await assert.rejects(()=>window.apiPost(p),/actual Payment Exchange Rate/);
+ input.value='50000';await assert.rejects(()=>window.apiPost(p),/insufficient/);
+ input.value='4060';wallet.row.approved_exchange_rate=4050;await assert.rejects(()=>window.apiPost(p),/actual Payment Exchange Rate/);
+ wallet.row.approved_exchange_rate=1;invoiceRows.pop();await assert.rejects(()=>window.apiPost(p),/selection changed/);
+ assert.equal(sent.length,1);
+ assert.ok(!src.includes('x.invoice_currency===currency&&x.currency===currency'));
+ console.log('PASS: batch FX payload, approved-rate lock, insufficient wallet and changed selection fail closed');
+})().catch(e=>{console.error(e);process.exitCode=1;});
