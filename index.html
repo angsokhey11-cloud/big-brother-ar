@@ -61,7 +61,7 @@
     // Audit PDF: current summary image followed by authorized invoice originals / digital fallback.
     html=html.replace('</body>', '<scr'+'ipt src="receivable-audit-pdf-v1.js?v=20261104-summary-fit1"></scr'+'ipt></body>');
     // Authorized A/R pending-customer dropdown and multi-sheet Excel export.
-    html=html.replace('</body>', '<scr'+'ipt src="receivable-customer-excel-v1.js?v=20261213-khmer-font1"></scr'+'ipt></body>');
+    html=html.replace('</body>', '<scr'+'ipt src="receivable-customer-excel-v1.js?v=20261226-excel-dates1"></scr'+'ipt></body>');
     html=html.replace('</body>', '<scr'+'ipt src="receivable-notification-focus-v1.js?v=20261224-customer-filter1"></scr'+'ipt></body>');
     }
     if(workspace){const head=html.toLowerCase().indexOf('</head>');html=html.slice(0,head)+'<style>#logoutBtn,#summaryBtn,#batchBtn,#selectHead{display:none!important}#paymentOverlay:not(.hidden){padding:6px!important;background:#eef3f8!important}</style>'+html.slice(head);}

@@ -428,8 +428,26 @@
     return '<c r="'+ref(col,row)+'" s="'+(style||3)+'"><f>'+xml(formula)+'</f><v>'+amount(cached)+'</v></c>';
   }
   function excelRow(n,cells){return '<row r="'+n+'">'+cells.join('')+'</row>';}
-  function dateText(value){
-    return typeof formatReceivableInvoiceDate==='function'?formatReceivableInvoiceDate(value):str(value);
+  // Excel date-only values are numeric serials, not formatted strings.
+  // Parse the calendar date explicitly so timestamps cannot shift by timezone.
+  function dateCell(col,row,value){
+    var raw=str(value);
+    if(!raw||raw==='-')return '<c r="'+ref(col,row)+'" s="5"/>';
+    var y,m,d,match;
+    if((match=raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|[T ])/))){
+      y=+match[1];m=+match[2];d=+match[3];
+    }else if((match=raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/))){
+      y=+match[3];m=+match[2];d=+match[1];
+    }else if((match=raw.match(/^(\d{1,2})-([a-z]{3})-(\d{4})$/i))){
+      y=+match[3];m=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(match[2].toLowerCase())+1;d=+match[1];
+    }
+    var utc=Date.UTC(y,m-1,d),date=new Date(utc);
+    // Keep malformed legacy data visible, never coerce it to 0 or another date.
+    if(!(y>=1900&&y<=9999&&date.getUTCFullYear()===y&&date.getUTCMonth()===m-1&&date.getUTCDate()===d))
+      return textCell(col,row,raw);
+    var serial=(utc-Date.UTC(1899,11,31))/86400000;
+    if(utc>=Date.UTC(1900,2,1))serial++; // Excel's historical 1900 leap-year convention.
+    return numberCell(col,row,serial,5);
   }
   function sheetXml(entry,locationLabel){
     var list=typeof sortReceivablesOldestFirst==='function'?sortReceivablesOldestFirst(entry.rows):entry.rows.slice();
@@ -450,8 +468,8 @@
       if(ccy==='KHR')khr+=val;else usd+=val;
       sh.push(excelRow(row,[
         textCell('A',row,str(r.invoiceNo)),
-        textCell('B',row,dateText(r.invoiceDate)),
-        textCell('C',row,dateText(r.dueDate)),
+        dateCell('B',row,r.invoiceDate),
+        dateCell('C',row,r.dueDate),
         textCell('D',row,str(r.locationName||r.locationCode)+' ('+str(r.locationCode)+')'),
         textCell('E',row,ccy),
         numberCell('F',row,r.grandTotal,style),
@@ -475,11 +493,12 @@
   function bookStyles(){
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
       '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+
+      '<numFmts count="1"><numFmt numFmtId="164" formatCode="[$-409]dd-mmm-yyyy"/></numFmts>'+
       '<fonts count="3"><font><sz val="11"/><name val="Khmer OS System"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Khmer OS System"/></font><font><b/><color rgb="FF173F73"/><sz val="12"/><name val="Khmer OS System"/></font></fonts>'+
       '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF174F8A"/><bgColor indexed="64"/></patternFill></fill></fills>'+
       '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'+
       '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'+
-      '<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFill="1" applyFont="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'+
+      '<cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFill="1" applyFont="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'+
       '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
   }
   function uniqueSheetNames(entries){

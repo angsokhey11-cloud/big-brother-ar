@@ -1,0 +1,20 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const source=fs.readFileSync(path.join(__dirname,'../receivable-customer-excel-v1.js'),'utf8');
+const window={};vm.runInNewContext(source.replace(/\}\)\(\);\s*$/, 'window.test={dateCell,sheetXml,bookStyles};})();'),{window,document:{readyState:'loading',addEventListener(){}},location:{search:''},URLSearchParams});
+const {dateCell,sheetXml,bookStyles}=window.test;
+function serial(value){const match=dateCell('B',8,value).match(/<v>(\d+)<\/v>/);assert.ok(match,value);return +match[1];}
+assert.equal(serial('2026-10-23'),46318);
+assert.equal(serial('23-Oct-2026'),serial('23/10/2026'));
+assert.equal(serial('2026-10-23T23:59:00-07:00'),serial('2026-10-23'));
+assert.ok(serial('2026-10-23')<serial('2026-11-08')&&serial('2026-11-08')<serial('2026-12-05'));
+assert.equal(serial('1900-02-28'),59);assert.equal(serial('1900-03-01'),61);
+assert.match(dateCell('B',8,'2026-02-30'),/inlineStr/);
+assert.equal(dateCell('C',8,''),'<c r="C8" s="5"/>');
+assert.match(bookStyles(),/numFmtId="164" formatCode="\[\$-409\]dd-mmm-yyyy"/);
+assert.match(bookStyles(),/<cellXfs count="6">/);
+const sheet=sheetXml({rows:[{invoiceDate:'2026-10-23',dueDate:'2026-11-08',currency:'USD',outstanding:10}]},'Test');
+assert.match(sheet,/<c r="B8" s="5"><v>46318<\/v><\/c>/);
+assert.match(sheet,/<c r="C8" s="5"><v>\d+<\/v><\/c>/);
+assert.match(sheet,/<autoFilter ref="A7:I8"\/>/);
+assert.match(sheet,/<f>SUMIF/);
+console.log('PASS numeric Excel invoice and due dates, chronological sorting, missing/invalid dates, currency formulas and filter');
