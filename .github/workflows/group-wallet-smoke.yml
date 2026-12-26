@@ -1,0 +1,26 @@
+name: Group wallet desktop and mobile browser checks
+on:
+  push:
+    paths:
+      - index.html
+      - tests/group-wallet-smoke.py
+      - .github/workflows/group-wallet-smoke.yml
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: angsokhey11-cloud/big-brother-customers-editor
+          ref: 43373daab82533a0c59888500bae33e2ebf1eb02
+          path: customers-editor
+          persist-credentials: false
+      - run: python -m pip install playwright==1.56.0
+      - run: python tests/group-wallet-smoke.py
+      - run: node tests/receivable-excel-dates.test.cjs
